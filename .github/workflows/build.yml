@@ -105,8 +105,7 @@ jobs:
               ANDROID_NDK="$NDK" \
               ANDROID_ARCH="$RL_ARCH" \
               ANDROID_API_VERSION="$API" \
-              CUSTOM_CFLAGS="-fPIC -O2 -ffunction-sections -fdata-sections" \
-              libraylib.a
+              CUSTOM_CFLAGS="-fPIC -O2 -ffunction-sections -fdata-sections"
 
             cp "$RAYLIB/src/libraylib.a" "$OBJ_DIR/libraylib.a"
 
