@@ -214,7 +214,7 @@ jobs:
           BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
           PLATFORM_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
 
-          mkdir -p apk_build/src/com/arteshman/pacmandeluxe apk_build/obj apk_build/dex apk_build/res/values
+          mkdir -p apk_build/src/com/arteshman/pacmandeluxe apk_build/obj apk_build/dex apk_build/res/values apk_build/res/values-v28
 
           cat > apk_build/res/values/strings.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
@@ -223,12 +223,35 @@ jobs:
           </resources>
           XML
 
+          cat > apk_build/res/values/styles.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="FullScreenTheme" parent="@android:style/Theme.NoTitleBar.Fullscreen">
+                  <item name="android:windowBackground">#060814</item>
+                  <item name="android:windowTranslucentStatus">true</item>
+                  <item name="android:windowTranslucentNavigation">true</item>
+              </style>
+          </resources>
+          XML
+
+          cat > apk_build/res/values-v28/styles.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="FullScreenTheme" parent="@android:style/Theme.NoTitleBar.Fullscreen">
+                  <item name="android:windowBackground">#060814</item>
+                  <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+                  <item name="android:windowTranslucentStatus">true</item>
+                  <item name="android:windowTranslucentNavigation">true</item>
+              </style>
+          </resources>
+          XML
+
           cat > apk_build/AndroidManifest.xml <<'XML'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.arteshman.pacmandeluxe"
-              android:versionCode="2"
-              android:versionName="2.0.0">
+              android:versionCode="4"
+              android:versionName="2.4.0">
               <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -238,12 +261,12 @@ jobs:
                   android:hasCode="true"
                   android:extractNativeLibs="true"
                   android:allowBackup="true"
-                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                  android:theme="@style/FullScreenTheme">
                   <meta-data android:name="android.max_aspect" android:value="2.4" />
                   <activity
                       android:name="com.arteshman.pacmandeluxe.NativeLoader"
                       android:label="@string/app_name"
-                      android:screenOrientation="portrait"
+                      android:screenOrientation="fullSensor"
                       android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode|density"
                       android:exported="true">
                       <meta-data android:name="android.app.lib_name" android:value="main" />
@@ -260,8 +283,10 @@ jobs:
           package com.arteshman.pacmandeluxe;
 
           import android.app.NativeActivity;
+          import android.os.Build;
           import android.os.Bundle;
           import android.view.View;
+          import android.view.WindowManager;
 
           public class NativeLoader extends NativeActivity {
               static {
@@ -271,6 +296,11 @@ jobs:
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+                  if (Build.VERSION.SDK_INT >= 28) {
+                      WindowManager.LayoutParams lp = getWindow().getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      getWindow().setAttributes(lp);
+                  }
                   hideSystemUI();
               }
 
@@ -366,18 +396,17 @@ jobs:
           name: pacman-android-apk
           path: release-files
 
-      - name: Create or update GitHub Release v2.3.0
+      - name: Create or update GitHub Release v2.4.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.3.0
-          name: Pac-Man Deluxe v2.3.0 (True Single-File EXE + Fixed Screen Fit + Full Audio)
+          tag_name: v2.4.0
+          name: Pac-Man Deluxe v2.4.0 (Edge-to-Edge Fullscreen + Swipe-Only + Crisp Mobile HUD)
           body: |
-            ### Pac-Man Deluxe v2.3.0 — True Single-File EXE & Laptop Fit Fix
-            - **100% Standalone `pacman.exe`:** All 6 CC0 arcade music tracks (`LoadMusicStreamFromMemory`), menu backdrop (`background_menu.png`), and all 6 crisp icons are now embedded directly inside `pacman.exe`! Drop `pacman.exe` literally anywhere and enjoy instant music, SFX, backdrop, and icons!
-            - **Fixed Screen Clipping (`1366x768` & Laptops):** Auto-sizes and centers the window cleanly above the Windows taskbar (`900x640`, clamped to monitor usable height). Bottom footer text is never clipped!
-            - **Fixed Attract-Mode Animation:** Pac-Man and all 4 ghosts now stay cleanly grouped inside the scissor band instead of splitting apart.
-            - **Audio Reliability:** Ensures `PlayMusicStream` starts immediately on frame 1 and verifies playback state every frame.
-            - **Android APK:** Cleanly loads all 6 tracks and assets from APK storage with portrait safe-area layout.
+            ### Pac-Man Deluxe v2.4.0 — Mobile Fullscreen & UI Overhaul
+            - **Removed Bottom D-Pad:** Clean full-screen **swipe anywhere to move** (left/right/up/down, instant chained turns, subtle swipe-direction glow feedback + minimal compass emblem in portrait).
+            - **True Edge-to-Edge Fullscreen on Android:** Added `shortEdges` display cutout support (`styles.xml`) — no more black bar above the game! Supports both **Portrait & Landscape** (`fullSensor`) smoothly.
+            - **Redesigned Crisp HUD & Icons:** Replaced clunky ASCII `M`/`II` buttons with sleek **vector Speaker & Pause icons**, fixed the squished unreadable pellet counter (`71/129`), and upgraded portrait legend to a spacious **2-row crisp icon bar**.
+            - **All previous features included:** True single-file `pacman.exe` (6 embedded CC0 music tracks, backdrop, 6 icons), classic ghost AI, 4 neon mazes, procedural SFX, and `arm64-v8a` + `armeabi-v7a` Android APK.
           files: |
             release-files/pacman.exe
             release-files/PacManDeluxe-Windows.zip

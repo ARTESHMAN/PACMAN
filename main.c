@@ -388,7 +388,6 @@ static int menuSelection = 0;
 static int pauseSelection = 0;
 static int gameOverSelection = 0;
 static bool audioMuted = false;
-static bool touchModeEnabled = false;
 static bool applicationRunning = true;
 
 static Record records[MAX_RECORDS];
@@ -412,9 +411,13 @@ static int ghostGateRow = 6;
 static int ghostHouseHomeCol = 9;
 static int ghostHouseHomeRow = 7;
 
-/* Swipe tracking */
+/* Swipe tracking + subtle visual feedback */
 static bool swipeActive = false;
 static Vector2 swipeStart = {0, 0};
+static Vector2 swipeFeedbackPos = {0, 0};
+static int swipeFeedbackDirX = 0;
+static int swipeFeedbackDirY = 0;
+static float swipeFeedbackTimer = 0.0f;
 
 /* Embedded crisp 128x128 RGBA icons (always available, even standalone!) */
 static Texture2D texHeart = {0};
@@ -565,19 +568,6 @@ static bool IsPointPressedInRect(Rectangle r) {
     }
     if (touchJustPressed && CheckCollisionPointRec(touchJustPressedPos, r)) {
         return true;
-    }
-    return false;
-}
-
-static bool IsPointHeldInRect(Rectangle r) {
-    int touchCount = GetTouchPointCount();
-    if (touchCount > 0) {
-        for (int i = 0; i < touchCount; ++i) {
-            if (CheckCollisionPointRec(GetTouchPosition(i), r)) return true;
-        }
-    }
-    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
-        if (CheckCollisionPointRec(GetMousePosition(), r)) return true;
     }
     return false;
 }
@@ -752,7 +742,6 @@ static void InitStoragePath(void) {
     struct android_app *app = GetAndroidApp();
     if (app && app->activity && app->activity->internalDataPath) {
         snprintf(recordsPath, sizeof(recordsPath), "%s/records.txt", app->activity->internalDataPath);
-        touchModeEnabled = true;
         return;
     }
 #else
@@ -990,104 +979,88 @@ static void ComputeLayout(void) {
     if (layout.screenH < 100) layout.screenH = DEFAULT_WIN_HEIGHT;
 
 #if defined(PLATFORM_ANDROID)
-    layout.showTouchControls = true;
-    /* Generous safe insets for camera punch-holes, notches & gesture bars */
-    layout.safeX = fmaxf(layout.screenW * 0.025f, 8.0f);
-    layout.safeY = fmaxf(layout.screenH * 0.042f, 28.0f);
-    layout.safeW = layout.screenW - layout.safeX * 2.0f;
-    layout.safeH = layout.screenH - layout.safeY - fmaxf(layout.screenH * 0.032f, 22.0f);
+    /* Clean full-screen swipe anywhere — NO clunky bottom D-Pad! */
+    layout.showTouchControls = false;
+    layout.safeX = fmaxf(layout.screenW * 0.022f, 10.0f);
+    if (layout.screenH >= layout.screenW) {
+        /* Portrait: leave clean breathing room for top camera cutout & bottom gesture bar */
+        layout.safeY = fmaxf(layout.screenH * 0.042f, 36.0f);
+        layout.safeW = layout.screenW - layout.safeX * 2.0f;
+        layout.safeH = layout.screenH - layout.safeY - fmaxf(layout.screenH * 0.028f, 24.0f);
+    } else {
+        /* Landscape: clear side camera cutout & bottom gesture bar */
+        layout.safeX = fmaxf(layout.screenW * 0.045f, 36.0f);
+        layout.safeY = fmaxf(layout.screenH * 0.028f, 16.0f);
+        layout.safeW = layout.screenW - layout.safeX * 2.0f;
+        layout.safeH = layout.screenH - layout.safeY - fmaxf(layout.screenH * 0.032f, 18.0f);
+    }
 #else
-    layout.showTouchControls = touchModeEnabled;
-    layout.safeX = 10.0f;
-    layout.safeY = 8.0f;
-    layout.safeW = layout.screenW - 20.0f;
-    layout.safeH = layout.screenH - 16.0f;
+    layout.showTouchControls = false;
+    layout.safeX = 12.0f;
+    layout.safeY = 10.0f;
+    layout.safeW = layout.screenW - 24.0f;
+    layout.safeH = layout.screenH - 20.0f;
 #endif
 
     layout.portrait = (layout.safeH >= layout.safeW * 1.05f);
-    layout.uiScale = fminf(layout.safeW / 440.0f, layout.safeH / 760.0f);
     if (layout.portrait) {
-        layout.uiScale = Clamp(layout.safeW / 440.0f, 0.72f, 2.6f);
+        layout.uiScale = Clamp(layout.safeW / 440.0f, 0.78f, 2.8f);
     } else {
-        layout.uiScale = Clamp(fminf(layout.safeW / 900.0f, layout.safeH / 720.0f), 0.58f, 2.2f);
+        layout.uiScale = Clamp(fminf(layout.safeW / 900.0f, layout.safeH / 640.0f), 0.62f, 2.5f);
     }
 
-    layout.hudHeight = Clamp(layout.portrait ? layout.safeH * 0.115f : layout.safeH * 0.118f, 64.0f, 130.0f);
+    if (layout.portrait) {
+        /* Portrait full-screen layout: spacious crisp HUD, full-width maze, clear legend & swipe arena */
+        layout.hudHeight = Clamp(layout.safeH * 0.095f, 92.0f, 170.0f);
+        float legendReserve = Clamp(layout.safeH * 0.085f, 54.0f, 128.0f);
+        float availW = layout.safeW;
+        float availH = layout.safeH - layout.hudHeight - legendReserve - 16.0f;
+        if (availH < 140.0f) availH = 140.0f;
 
-    float footerReserve = Clamp(layout.safeH * 0.068f, 34.0f, 52.0f);
-    if (layout.showTouchControls && layout.portrait) {
-        footerReserve = Clamp(layout.safeH * 0.34f, 215.0f, 500.0f);
-    } else if (layout.showTouchControls && !layout.portrait) {
-        footerReserve = Clamp(layout.safeH * 0.065f, 32.0f, 48.0f);
-    }
+        float tileW = floorf(availW / (float)MAP_COLS);
+        float tileH = floorf(availH / (float)MAP_ROWS);
+        layout.tileSize = fmaxf(14.0f, fminf(tileW, tileH));
 
-    float availW = layout.safeW;
-    float availH = layout.safeH - layout.hudHeight - footerReserve;
-    if (availH < 120.0f) availH = 120.0f;
-
-    float tileW = floorf(availW / (float)MAP_COLS);
-    float tileH = floorf(availH / (float)MAP_ROWS);
-    layout.tileSize = fmaxf(12.0f, fminf(tileW, tileH));
-
-    layout.mazeW = layout.tileSize * MAP_COLS;
-    layout.mazeH = layout.tileSize * MAP_ROWS;
-    layout.mazeX = floorf(layout.safeX + (layout.safeW - layout.mazeW) * 0.5f);
-
-    if (layout.portrait && layout.showTouchControls) {
-        /* Place maze neatly right under HUD with small breathing gap */
-        layout.mazeY = floorf(layout.safeY + layout.hudHeight + 8.0f);
+        layout.mazeW = layout.tileSize * MAP_COLS;
+        layout.mazeH = layout.tileSize * MAP_ROWS;
+        layout.mazeX = floorf(layout.safeX + (layout.safeW - layout.mazeW) * 0.5f);
+        /* Place maze slightly higher than center so thumb swipe space below is huge & natural */
+        float extraV = availH - layout.mazeH;
+        layout.mazeY = floorf(layout.safeY + layout.hudHeight + 10.0f + extraV * 0.30f);
     } else {
-        layout.mazeY = floorf(layout.safeY + layout.hudHeight + (availH - layout.mazeH) * 0.5f);
+        /* Landscape / Desktop layout: maximize maze height cleanly with balanced HUD & legend */
+        layout.hudHeight = Clamp(layout.safeH * 0.125f, 64.0f, 120.0f);
+        float footerReserve = Clamp(layout.safeH * 0.072f, 34.0f, 52.0f);
+        float availW = layout.safeW;
+        float availH = layout.safeH - layout.hudHeight - footerReserve - 8.0f;
+        if (availH < 120.0f) availH = 120.0f;
+
+        float tileW = floorf(availW / (float)MAP_COLS);
+        float tileH = floorf(availH / (float)MAP_ROWS);
+        layout.tileSize = fmaxf(12.0f, fminf(tileW, tileH));
+
+        layout.mazeW = layout.tileSize * MAP_COLS;
+        layout.mazeH = layout.tileSize * MAP_ROWS;
+        layout.mazeX = floorf(layout.safeX + (layout.safeW - layout.mazeW) * 0.5f);
+        layout.mazeY = floorf(layout.safeY + layout.hudHeight + 4.0f + (availH - layout.mazeH) * 0.5f);
     }
 
-    /* HUD mini buttons on top-right of HUD bar */
-    float iconSize = Clamp(layout.hudHeight * 0.42f, 30.0f, 52.0f);
-    float iconGap = 8.0f;
-    float iconY = layout.safeY + 6.0f;
-    layout.btnPause = (Rectangle){layout.safeX + layout.safeW - iconSize, iconY, iconSize, iconSize};
+    /* Crisp square HUD action buttons (Mute & Pause) with comfortable touch targets */
+    float iconSize = Clamp(layout.hudHeight * 0.44f, 34.0f, 68.0f);
+    float iconGap = Clamp(iconSize * 0.22f, 8.0f, 14.0f);
+    float iconY = layout.safeY + (layout.hudHeight * 0.54f - iconSize) * 0.5f + 2.0f;
+    if (iconY < layout.safeY + 6.0f) iconY = layout.safeY + 6.0f;
+    layout.btnPause = (Rectangle){layout.safeX + layout.safeW - iconSize - 10.0f, iconY, iconSize, iconSize};
     layout.btnMute  = (Rectangle){layout.btnPause.x - iconSize - iconGap, iconY, iconSize, iconSize};
 
-    /* Touch D-Pad geometry */
-    if (layout.portrait) {
-        float legendReserve = 36.0f;
-        float spaceBelow = (layout.safeY + layout.safeH) - (layout.mazeY + layout.mazeH + legendReserve);
-        float maxPad = fminf(layout.safeW * 0.64f, spaceBelow - 28.0f);
-        if (maxPad < 110.0f) maxPad = 110.0f;
-        layout.dpadBtnSize = floorf(maxPad / 3.25f);
-        layout.dpadGap = floorf(layout.dpadBtnSize * 0.14f);
-        float total = layout.dpadBtnSize * 3.0f + layout.dpadGap * 2.0f;
-        layout.dpadCenter.x = layout.safeX + layout.safeW * 0.5f;
-        layout.dpadCenter.y = layout.mazeY + layout.mazeH + legendReserve + spaceBelow * 0.50f;
-        if (layout.dpadCenter.y + total * 0.5f > layout.safeY + layout.safeH - 22.0f) {
-            layout.dpadCenter.y = layout.safeY + layout.safeH - 22.0f - total * 0.5f;
-        }
-        layout.dpadBounds = (Rectangle){
-            layout.dpadCenter.x - total * 0.5f,
-            layout.dpadCenter.y - total * 0.5f,
-            total, total
-        };
-    } else {
-        float maxPad = fminf(layout.safeH * 0.34f, layout.safeW * 0.22f);
-        layout.dpadBtnSize = floorf(maxPad / 3.2f);
-        layout.dpadGap = floorf(layout.dpadBtnSize * 0.12f);
-        float total = layout.dpadBtnSize * 3.0f + layout.dpadGap * 2.0f;
-        layout.dpadCenter.x = layout.safeX + total * 0.5f + 12.0f;
-        layout.dpadCenter.y = layout.safeY + layout.safeH - total * 0.5f - 12.0f;
-        layout.dpadBounds = (Rectangle){
-            layout.dpadCenter.x - total * 0.5f,
-            layout.dpadCenter.y - total * 0.5f,
-            total, total
-        };
-    }
-
-    float s = layout.dpadBtnSize;
-    float g = layout.dpadGap;
-    float cx = layout.dpadCenter.x;
-    float cy = layout.dpadCenter.y;
-    layout.btnUp    = (Rectangle){cx - s * 0.5f,         cy - s * 1.5f - g, s, s};
-    layout.btnDown  = (Rectangle){cx - s * 0.5f,         cy + s * 0.5f + g, s, s};
-    layout.btnLeft  = (Rectangle){cx - s * 1.5f - g,     cy - s * 0.5f,     s, s};
-    layout.btnRight = (Rectangle){cx + s * 0.5f + g,     cy - s * 0.5f,     s, s};
+    layout.dpadBounds = (Rectangle){0, 0, 0, 0};
+    layout.btnUp = (Rectangle){0, 0, 0, 0};
+    layout.btnDown = (Rectangle){0, 0, 0, 0};
+    layout.btnLeft = (Rectangle){0, 0, 0, 0};
+    layout.btnRight = (Rectangle){0, 0, 0, 0};
+    layout.dpadCenter = (Vector2){0, 0};
+    layout.dpadBtnSize = 0.0f;
+    layout.dpadGap = 0.0f;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1506,30 +1479,21 @@ static void BufferPacmanInput(void) {
     if (IsKeyDown(KEY_UP)    || IsKeyDown(KEY_W)) { pacman.nextDirX = 0;  pacman.nextDirY = -1; }
     if (IsKeyDown(KEY_DOWN)  || IsKeyDown(KEY_S)) { pacman.nextDirX = 0;  pacman.nextDirY = 1; }
 
-    /* On-screen Touch D-Pad */
-    if (layout.showTouchControls) {
-        if (IsPointHeldInRect(layout.btnUp))    { pacman.nextDirX = 0;  pacman.nextDirY = -1; }
-        if (IsPointHeldInRect(layout.btnDown))  { pacman.nextDirX = 0;  pacman.nextDirY = 1; }
-        if (IsPointHeldInRect(layout.btnLeft))  { pacman.nextDirX = -1; pacman.nextDirY = 0; }
-        if (IsPointHeldInRect(layout.btnRight)) { pacman.nextDirX = 1;  pacman.nextDirY = 0; }
-    }
-
-    /* Swipe Gesture anywhere on the maze (works with mouse drag & mobile touch!) */
+    /* Swipe Gesture anywhere on the ENTIRE screen (silky-smooth chained turns!) */
     bool pointerDown = (GetTouchPointCount() > 0) || IsMouseButtonDown(MOUSE_BUTTON_LEFT);
     Vector2 pointerPos = (GetTouchPointCount() > 0) ? GetTouchPosition(0) : GetMousePosition();
 
-    bool onControl = layout.showTouchControls && CheckCollisionPointRec(pointerPos, layout.dpadBounds);
     bool onHudBtn = CheckCollisionPointRec(pointerPos, layout.btnMute) ||
                     CheckCollisionPointRec(pointerPos, layout.btnPause);
 
     if (pointerDown) {
-        if (!swipeActive && !onControl && !onHudBtn) {
+        if (!swipeActive && !onHudBtn) {
             swipeActive = true;
             swipeStart = pointerPos;
         } else if (swipeActive) {
             float dx = pointerPos.x - swipeStart.x;
             float dy = pointerPos.y - swipeStart.y;
-            float threshold = fmaxf(18.0f, layout.tileSize * 0.55f);
+            float threshold = fmaxf(16.0f, fminf(layout.screenW, layout.screenH) * 0.025f);
             if (fabsf(dx) > threshold || fabsf(dy) > threshold) {
                 if (fabsf(dx) >= fabsf(dy)) {
                     pacman.nextDirX = (dx > 0) ? 1 : -1;
@@ -1538,7 +1502,11 @@ static void BufferPacmanInput(void) {
                     pacman.nextDirX = 0;
                     pacman.nextDirY = (dy > 0) ? 1 : -1;
                 }
-                swipeStart = pointerPos; /* Allow smooth chained swipes! */
+                swipeFeedbackPos = pointerPos;
+                swipeFeedbackDirX = pacman.nextDirX;
+                swipeFeedbackDirY = pacman.nextDirY;
+                swipeFeedbackTimer = 0.28f;
+                swipeStart = pointerPos; /* Instant chained turns without lifting finger! */
             }
         }
     } else {
@@ -2223,17 +2191,52 @@ static void DrawProceduralHeart(float x, float y, float size, bool filled) {
         c);
 }
 
+static void DrawSpeakerIcon(Rectangle btn, bool muted) {
+    float cx = btn.x + btn.width * 0.5f;
+    float cy = btn.y + btn.height * 0.5f;
+    float s = btn.height * 0.24f;
+    Color col = muted ? (Color){255, 95, 110, 255} : (Color){90, 215, 255, 255};
+
+    /* Speaker box */
+    DrawRectangleRec((Rectangle){cx - s * 1.15f, cy - s * 0.48f, s * 0.65f, s * 0.96f}, col);
+    /* Speaker cone (CCW triangle!) */
+    DrawTriangle(
+        (Vector2){cx - s * 0.60f, cy - s * 0.45f},
+        (Vector2){cx - s * 0.60f, cy + s * 0.45f},
+        (Vector2){cx + s * 0.30f, cy + s * 1.05f},
+        col);
+    DrawTriangle(
+        (Vector2){cx - s * 0.60f, cy - s * 0.45f},
+        (Vector2){cx + s * 0.30f, cy + s * 1.05f},
+        (Vector2){cx + s * 0.30f, cy - s * 1.05f},
+        col);
+
+    if (muted) {
+        float th = fmaxf(2.0f, s * 0.28f);
+        DrawLineEx((Vector2){cx + s * 0.55f, cy - s * 0.55f}, (Vector2){cx + s * 1.35f, cy + s * 0.55f}, th, col);
+        DrawLineEx((Vector2){cx + s * 1.35f, cy - s * 0.55f}, (Vector2){cx + s * 0.55f, cy + s * 0.55f}, th, col);
+    } else {
+        float th = fmaxf(1.8f, s * 0.20f);
+        DrawRing((Vector2){cx + s * 0.30f, cy}, s * 0.42f, s * 0.42f + th, -45.0f, 45.0f, 12, col);
+        DrawRing((Vector2){cx + s * 0.30f, cy}, s * 0.85f, s * 0.85f + th, -50.0f, 50.0f, 12, col);
+    }
+}
+
+static void DrawPauseIcon(Rectangle btn) {
+    float cx = btn.x + btn.width * 0.5f;
+    float cy = btn.y + btn.height * 0.5f;
+    float bw = fmaxf(3.5f, btn.width * 0.14f);
+    float bh = btn.height * 0.44f;
+    float gap = btn.width * 0.10f;
+    Color col = (Color){255, 220, 70, 255};
+    DrawRectangleRounded((Rectangle){cx - gap * 0.5f - bw, cy - bh * 0.5f, bw, bh}, 0.4f, 4, col);
+    DrawRectangleRounded((Rectangle){cx + gap * 0.5f,      cy - bh * 0.5f, bw, bh}, 0.4f, 4, col);
+}
+
 static void DrawItemLegend(void) {
-    float barY = layout.mazeY + layout.mazeH + 6.0f;
-    float barH = Clamp(layout.safeH * 0.052f, 24.0f, 34.0f);
-    if (barY + barH > layout.safeY + layout.safeH - 2.0f) return;
-
-    float barW = fminf(layout.safeW - 8.0f, layout.mazeW + 8.0f);
+    float barY = layout.mazeY + layout.mazeH + 8.0f;
+    float barW = fminf(layout.safeW, layout.mazeW + 4.0f);
     float barX = layout.safeX + (layout.safeW - barW) * 0.5f;
-
-    DrawRectangleRounded((Rectangle){barX, barY, barW, barH}, 0.28f, 6, Fade((Color){12, 16, 36, 255}, 0.88f));
-    DrawRectangleRoundedLinesEx((Rectangle){barX, barY, barW, barH}, 0.28f, 6, 1.0f,
-                                Fade(MAZE_THEMES[currentLevel].wallEdge, 0.35f));
 
     struct {
         Texture2D tex;
@@ -2247,17 +2250,66 @@ static void DrawItemLegend(void) {
         {texMushroom, "POISON", (Color){225, 120, 255, 255}}
     };
 
+    if (layout.portrait) {
+        /* Crisp, super-readable 2-row Legend card for portrait phones! */
+        float barH = Clamp(layout.safeH * 0.075f, 54.0f, 112.0f);
+        if (barY + barH > layout.safeY + layout.safeH - 4.0f) return;
+
+        DrawRectangleRounded((Rectangle){barX, barY, barW, barH}, 0.18f, 6, Fade((Color){12, 16, 36, 255}, 0.90f));
+        DrawRectangleRoundedLinesEx((Rectangle){barX, barY, barW, barH}, 0.18f, 6, 1.5f,
+                                    Fade(MAZE_THEMES[currentLevel].wallEdge, 0.42f));
+
+        float rowH = barH * 0.5f;
+        float iconSz = Clamp(rowH * 0.72f, 20.0f, 42.0f);
+        int fontSize = ((int)Clamp(rowH * 0.42f, 12, 24) / 2) * 2;
+        if (fontSize < 12) fontSize = 12;
+
+        for (int i = 0; i < 5; ++i) {
+            int row = (i < 3) ? 0 : 1;
+            int cols = (row == 0) ? 3 : 2;
+            int idx = (row == 0) ? i : (i - 3);
+            float segW = barW / (float)cols;
+            float sx = barX + idx * segW;
+            float ry = barY + row * rowH;
+
+            int tw = MeasureText(items[i].label, fontSize);
+            float groupW = iconSz + 8.0f + (float)tw;
+            float startX = sx + (segW - groupW) * 0.5f;
+            if (startX < sx + 6.0f) startX = sx + 6.0f;
+
+            if (items[i].tex.id != 0) {
+                Rectangle src = {0, 0, (float)items[i].tex.width, (float)items[i].tex.height};
+                Rectangle dst = {startX + iconSz * 0.5f, ry + rowH * 0.5f, iconSz, iconSz};
+                DrawTexturePro(items[i].tex, src, dst, (Vector2){iconSz * 0.5f, iconSz * 0.5f}, 0.0f, WHITE);
+            }
+            DrawTextLeftFitted(items[i].label,
+                               (int)(startX + iconSz + 8.0f),
+                               (int)(ry + (rowH - fontSize) * 0.5f),
+                               fontSize,
+                               (int)fmaxf(30.0f, segW - iconSz - 12.0f),
+                               items[i].color);
+        }
+        return;
+    }
+
+    /* Landscape / Desktop compact single-row legend bar */
+    float barH = Clamp(layout.safeH * 0.056f, 28.0f, 40.0f);
+    if (barY + barH > layout.safeY + layout.safeH - 2.0f) return;
+
+    DrawRectangleRounded((Rectangle){barX, barY, barW, barH}, 0.28f, 6, Fade((Color){12, 16, 36, 255}, 0.90f));
+    DrawRectangleRoundedLinesEx((Rectangle){barX, barY, barW, barH}, 0.28f, 6, 1.2f,
+                                Fade(MAZE_THEMES[currentLevel].wallEdge, 0.38f));
+
     float segW = barW / 5.0f;
-    float iconSz = Clamp(barH * 0.72f, 15.0f, 24.0f);
-    int fontSize = (int)Clamp(barH * 0.44f, 10, 14);
-    if (segW < 78.0f && fontSize > 10) fontSize = 10;
+    float iconSz = Clamp(barH * 0.72f, 18.0f, 28.0f);
+    int fontSize = (int)Clamp(barH * 0.44f, 12, 16);
 
     for (int i = 0; i < 5; ++i) {
         float sx = barX + i * segW;
         int tw = MeasureText(items[i].label, fontSize);
-        float groupW = iconSz + 4.0f + (float)tw;
+        float groupW = iconSz + 5.0f + (float)tw;
         float startX = sx + (segW - groupW) * 0.5f;
-        if (startX < sx + 2.0f) startX = sx + 2.0f;
+        if (startX < sx + 3.0f) startX = sx + 3.0f;
 
         if (items[i].tex.id != 0) {
             Rectangle src = {0, 0, (float)items[i].tex.width, (float)items[i].tex.height};
@@ -2265,64 +2317,58 @@ static void DrawItemLegend(void) {
             DrawTexturePro(items[i].tex, src, dst, (Vector2){iconSz * 0.5f, iconSz * 0.5f}, 0.0f, WHITE);
         }
         DrawTextLeftFitted(items[i].label,
-                           (int)(startX + iconSz + 4.0f),
+                           (int)(startX + iconSz + 5.0f),
                            (int)(barY + (barH - fontSize) * 0.5f),
                            fontSize,
-                           (int)fmaxf(20.0f, segW - iconSz - 6.0f),
+                           (int)fmaxf(24.0f, segW - iconSz - 8.0f),
                            items[i].color);
     }
 }
 
 static void DrawTouchDPad(void) {
-    if (!layout.showTouchControls) return;
+    /* Subtle full-screen swipe hint & ghost-direction feedback (NO clunky D-Pad!) */
+#if defined(PLATFORM_ANDROID)
+    if (layout.portrait) {
+        float legendEnd = layout.mazeY + layout.mazeH + 8.0f + Clamp(layout.safeH * 0.075f, 54.0f, 112.0f);
+        float spaceBelow = (layout.safeY + layout.safeH) - legendEnd;
+        if (spaceBelow > 60.0f) {
+            float cy = legendEnd + spaceBelow * 0.48f;
+            float cx = layout.safeX + layout.safeW * 0.5f;
+            float r = Clamp(spaceBelow * 0.16f, 24.0f, 64.0f);
+            float alpha = 0.22f + 0.08f * sinf((float)GetTime() * 2.4f);
+            Color c = Fade(MAZE_THEMES[currentLevel].wallEdge, alpha);
 
-    const struct {
-        Rectangle r;
-        int dx, dy;
-    } btns[4] = {
-        {layout.btnUp,    0, -1},
-        {layout.btnDown,  0,  1},
-        {layout.btnLeft, -1,  0},
-        {layout.btnRight, 1,  0}
-    };
+            /* Minimal sleek swipe compass emblem (shows it's touch-swipe anywhere!) */
+            DrawCircleLines((int)cx, (int)cy, r, Fade(c, 0.55f));
+            float a = r * 0.24f;
+            float d = r * 1.18f;
+            DrawTriangle((Vector2){cx, cy - d - a}, (Vector2){cx - a * 0.8f, cy - d + a * 0.5f}, (Vector2){cx + a * 0.8f, cy - d + a * 0.5f}, c);
+            DrawTriangle((Vector2){cx, cy + d + a}, (Vector2){cx + a * 0.8f, cy + d - a * 0.5f}, (Vector2){cx - a * 0.8f, cy + d - a * 0.5f}, c);
+            DrawTriangle((Vector2){cx - d - a, cy}, (Vector2){cx - d + a * 0.5f, cy + a * 0.8f}, (Vector2){cx - d + a * 0.5f, cy - a * 0.8f}, c);
+            DrawTriangle((Vector2){cx + d + a, cy}, (Vector2){cx + d - a * 0.5f, cy - a * 0.8f}, (Vector2){cx + d - a * 0.5f, cy + a * 0.8f}, c);
 
-    /* Center subtle hub dot */
-    DrawCircleV(layout.dpadCenter, layout.dpadBtnSize * 0.22f, Fade(SKYBLUE, 0.18f));
-
-    for (int i = 0; i < 4; ++i) {
-        bool held = IsPointHeldInRect(btns[i].r);
-        bool buffered = (pacman.nextDirX == btns[i].dx && pacman.nextDirY == btns[i].dy);
-        Color fill = held
-            ? Fade(YELLOW, 0.42f)
-            : (buffered ? Fade(SKYBLUE, 0.26f) : Fade((Color){30, 40, 82, 255}, 0.58f));
-        Color border = held ? YELLOW : (buffered ? SKYBLUE : Fade((Color){120, 155, 255, 255}, 0.55f));
-
-        DrawRectangleRounded(btns[i].r, 0.26f, 8, fill);
-        DrawRectangleRoundedLinesEx(btns[i].r, 0.26f, 8, 2.0f, border);
-
-        float cx = btns[i].r.x + btns[i].r.width * 0.5f;
-        float cy = btns[i].r.y + btns[i].r.height * 0.5f;
-        float a = btns[i].r.width * 0.22f;
-        Color arrowCol = held ? WHITE : Fade(RAYWHITE, 0.90f);
-
-        if (btns[i].dy < 0) {
-            DrawTriangle((Vector2){cx, cy - a}, (Vector2){cx - a, cy + a * 0.7f}, (Vector2){cx + a, cy + a * 0.7f}, arrowCol);
-        } else if (btns[i].dy > 0) {
-            DrawTriangle((Vector2){cx, cy + a}, (Vector2){cx + a, cy - a * 0.7f}, (Vector2){cx - a, cy - a * 0.7f}, arrowCol);
-        } else if (btns[i].dx < 0) {
-            DrawTriangle((Vector2){cx - a, cy}, (Vector2){cx + a * 0.7f, cy + a}, (Vector2){cx + a * 0.7f, cy - a}, arrowCol);
-        } else {
-            DrawTriangle((Vector2){cx + a, cy}, (Vector2){cx - a * 0.7f, cy - a}, (Vector2){cx - a * 0.7f, cy + a}, arrowCol);
+            int fsz = ((int)Clamp(layout.safeW * 0.028f, 12, 22) / 2) * 2;
+            DrawTextFitted("SWIPE ANYWHERE TO MOVE", (int)cx, (int)(cy + d + a + 16), fsz, (int)(layout.safeW - 32), Fade(LIGHTGRAY, 0.42f));
         }
     }
+#endif
 
-    if (layout.portrait) {
-        DrawTextFitted("D-PAD  OR  SWIPE MAZE",
-                       (int)layout.dpadCenter.x,
-                       (int)(layout.safeY + layout.safeH - 18),
-                       (int)Clamp(12 * layout.uiScale, 11, 16),
-                       (int)layout.safeW,
-                       Fade(LIGHTGRAY, 0.55f));
+    /* Brief glowing arrow feedback right where you swiped */
+    if (swipeFeedbackTimer > 0.0f) {
+        float t = Clamp(swipeFeedbackTimer / 0.28f, 0.0f, 1.0f);
+        float sz = Clamp(layout.tileSize * 0.52f, 18.0f, 34.0f) * (1.25f - 0.25f * t);
+        Vector2 p = swipeFeedbackPos;
+        Color c = Fade(YELLOW, t * 0.78f);
+        DrawCircleV(p, sz * 1.1f, Fade(SKYBLUE, t * 0.16f));
+        if (swipeFeedbackDirY < 0) {
+            DrawTriangle((Vector2){p.x, p.y - sz}, (Vector2){p.x - sz * 0.75f, p.y + sz * 0.5f}, (Vector2){p.x + sz * 0.75f, p.y + sz * 0.5f}, c);
+        } else if (swipeFeedbackDirY > 0) {
+            DrawTriangle((Vector2){p.x, p.y + sz}, (Vector2){p.x + sz * 0.75f, p.y - sz * 0.5f}, (Vector2){p.x - sz * 0.75f, p.y - sz * 0.5f}, c);
+        } else if (swipeFeedbackDirX < 0) {
+            DrawTriangle((Vector2){p.x - sz, p.y}, (Vector2){p.x + sz * 0.5f, p.y + sz * 0.75f}, (Vector2){p.x + sz * 0.5f, p.y - sz * 0.75f}, c);
+        } else if (swipeFeedbackDirX > 0) {
+            DrawTriangle((Vector2){p.x + sz, p.y}, (Vector2){p.x - sz * 0.5f, p.y - sz * 0.75f}, (Vector2){p.x - sz * 0.5f, p.y + sz * 0.75f}, c);
+        }
     }
 }
 
@@ -2332,75 +2378,75 @@ static void DrawHUD(void) {
     float w = layout.safeW;
     float h = layout.hudHeight;
 
-    /* Translucent dark panel */
-    DrawRectangleRounded((Rectangle){x, y, w, h}, 0.14f, 6, Fade((Color){12, 16, 36, 255}, 0.92f));
-    DrawRectangleRoundedLinesEx((Rectangle){x, y, w, h}, 0.14f, 6, 1.5f, Fade(MAZE_THEMES[currentLevel].wallEdge, 0.5f));
+    /* Sleek dark glass HUD bar */
+    DrawRectangleRounded((Rectangle){x, y, w, h}, 0.16f, 8, Fade((Color){11, 16, 36, 255}, 0.94f));
+    DrawRectangleRoundedLinesEx((Rectangle){x, y, w, h}, 0.16f, 8, 1.5f, Fade(MAZE_THEMES[currentLevel].wallEdge, 0.55f));
 
-    float leftAreaW = layout.btnMute.x - x - 14.0f;
-    int labelSize = (int)Clamp(h * 0.18f, 11, 16);
-    int valSize = (int)Clamp(h * 0.28f, 16, 28);
+    float leftAreaW = layout.btnMute.x - x - 18.0f;
+    /* Crisp even-sized typography so bitmap font stays razor-sharp on high-DPI phones */
+    int labelSize = ((int)Clamp(h * 0.17f, 12, 22) / 2) * 2;
+    int valSize = ((int)Clamp(h * 0.28f, 18, 36) / 2) * 2;
+    if (labelSize < 12) labelSize = 12;
+    if (valSize < 18) valSize = 18;
 
-    /* Top row: SCORE | HIGH | STAGE */
-    DrawTextLeftFitted("SCORE", (int)(x + 12), (int)(y + 6), labelSize, (int)(leftAreaW * 0.34f), SKYBLUE);
-    DrawTextLeftFitted(TextFormat("%06d", score), (int)(x + 12), (int)(y + 6 + labelSize + 1), valSize, (int)(leftAreaW * 0.38f), WHITE);
+    float padL = 16.0f;
+    float row1Y = y + Clamp(h * 0.09f, 6.0f, 14.0f);
 
-    int highX = (int)(x + 12 + leftAreaW * 0.38f);
-    DrawTextLeftFitted("HIGH", highX, (int)(y + 6), labelSize, (int)(leftAreaW * 0.32f), GOLD);
-    DrawTextLeftFitted(TextFormat("%06d", highScore), highX, (int)(y + 6 + labelSize + 1), valSize, (int)(leftAreaW * 0.36f), GOLD);
+    /* Top row: SCORE | HIGH | LVL — cleanly spaced, zero crowding */
+    DrawTextLeftFitted("SCORE", (int)(x + padL), (int)row1Y, labelSize, (int)(leftAreaW * 0.34f), SKYBLUE);
+    DrawTextLeftFitted(TextFormat("%06d", score), (int)(x + padL), (int)(row1Y + labelSize + 2), valSize, (int)(leftAreaW * 0.37f), WHITE);
 
-    int stgX = (int)(x + 12 + leftAreaW * 0.74f);
-    if (leftAreaW > 220) {
-        DrawTextLeftFitted("LVL", stgX, (int)(y + 6), labelSize, (int)(leftAreaW * 0.24f), LIGHTGRAY);
-        DrawTextLeftFitted(TextFormat("%02d", stageNumber), stgX, (int)(y + 6 + labelSize + 1), valSize, (int)(leftAreaW * 0.24f), (Color){140, 255, 190, 255});
+    int highX = (int)(x + padL + leftAreaW * 0.39f);
+    DrawTextLeftFitted("HIGH", highX, (int)row1Y, labelSize, (int)(leftAreaW * 0.34f), GOLD);
+    DrawTextLeftFitted(TextFormat("%06d", highScore), highX, (int)(row1Y + labelSize + 2), valSize, (int)(leftAreaW * 0.36f), GOLD);
+
+    if (leftAreaW > 210) {
+        int stgX = (int)(x + padL + leftAreaW * 0.77f);
+        DrawTextLeftFitted("LVL", stgX, (int)row1Y, labelSize, (int)(leftAreaW * 0.22f), LIGHTGRAY);
+        DrawTextLeftFitted(TextFormat("%02d", stageNumber), stgX, (int)(row1Y + labelSize + 2), valSize, (int)(leftAreaW * 0.22f), (Color){120, 255, 180, 255});
     }
 
-    /* Bottom row: Hearts + Active Timer Bar + Pellets Left */
-    float row2Y = y + h - Clamp(h * 0.30f, 20, 32);
-    float heartSz = Clamp(h * 0.24f, 16, 24);
+    /* Bottom row: Crisp Hearts | Progress Bar | Readable Pellet Counter */
+    float row2H = h * 0.34f;
+    float row2CY = y + h - row2H * 0.56f;
+    float heartSz = Clamp(h * 0.24f, 16.0f, 34.0f);
     for (int i = 0; i < 3; ++i) {
-        DrawProceduralHeart(x + 22 + i * (heartSz + 8), row2Y + heartSz * 0.42f, heartSz, i < pacman.lives);
+        DrawProceduralHeart(x + padL + heartSz * 0.5f + i * (heartSz + 8.0f), row2CY, heartSz, i < pacman.lives);
     }
 
-    /* Active power bar (Speed Boost or Ghost Hunt) */
-    float barX = x + 22 + 3 * (heartSz + 8) + 8;
-    float barW = fmaxf(60.0f, w - (barX - x) - 108.0f);
-    float barH = Clamp(h * 0.14f, 8, 13);
-    float barY = row2Y + heartSz * 0.42f - barH * 0.5f;
+    const char *pelletTxt = TextFormat("%d/%d", totalPellets - pelletsRemaining, totalPellets);
+    int pelletFont = ((int)Clamp(h * 0.19f, 12, 24) / 2) * 2;
+    if (pelletFont < 12) pelletFont = 12;
+    int pelletTxtW = MeasureText(pelletTxt, pelletFont);
+    float pelletX = x + w - 14.0f - (float)pelletTxtW;
+    DrawText(pelletTxt, (int)pelletX, (int)(row2CY - pelletFont * 0.5f), pelletFont, RAYWHITE);
 
+    float barX = x + padL + 3.0f * (heartSz + 8.0f) + 10.0f;
+    float barW = fmaxf(48.0f, (pelletX - 14.0f) - barX);
+    float barH = Clamp(h * 0.13f, 8.0f, 16.0f);
+    float barY = row2CY - barH * 0.5f;
+
+    DrawRectangleRounded((Rectangle){barX, barY, barW, barH}, 0.5f, 4, (Color){24, 30, 56, 255});
     if (frightenedTimer > 0.0f) {
         float ratio = Clamp(frightenedTimer / FRIGHTENED_DURATION, 0.0f, 1.0f);
-        DrawRectangleRounded((Rectangle){barX, barY, barW, barH}, 0.5f, 4, (Color){20, 28, 60, 255});
         Color fc = (frightenedTimer < FRIGHTENED_FLASH_TIME && ((int)(frightenedTimer * 8) % 2 == 0)) ? WHITE : SKYBLUE;
         DrawRectangleRounded((Rectangle){barX, barY, barW * ratio, barH}, 0.5f, 4, fc);
     } else if (pacman.boostTimer > 0.0f) {
         float ratio = Clamp(pacman.boostTimer / PACMAN_BOOST_DURATION, 0.0f, 1.0f);
-        DrawRectangleRounded((Rectangle){barX, barY, barW, barH}, 0.5f, 4, (Color){40, 24, 15, 255});
         DrawRectangleRounded((Rectangle){barX, barY, barW * ratio, barH}, 0.5f, 4, ORANGE);
     } else if (totalPellets > 0) {
         float eatenRatio = 1.0f - ((float)pelletsRemaining / (float)totalPellets);
-        DrawRectangleRounded((Rectangle){barX, barY, barW, barH}, 0.5f, 4, (Color){24, 28, 48, 255});
-        DrawRectangleRounded((Rectangle){barX, barY, barW * eatenRatio, barH}, 0.5f, 4, Fade(MAZE_THEMES[currentLevel].wallEdge, 0.7f));
+        DrawRectangleRounded((Rectangle){barX, barY, barW * eatenRatio, barH}, 0.5f, 4, Fade(MAZE_THEMES[currentLevel].wallEdge, 0.85f));
     }
 
-    DrawTextLeftFitted(TextFormat("%d/%d", totalPellets - pelletsRemaining, totalPellets),
-                       (int)(x + w - 82), (int)(row2Y + 1), labelSize, 74, LIGHTGRAY);
+    /* Clean glass vector icon buttons (Mute Speaker + Pause Bars) */
+    DrawRectangleRounded(layout.btnMute, 0.28f, 8, audioMuted ? Fade((Color){255, 65, 85, 255}, 0.25f) : Fade((Color){38, 56, 112, 255}, 0.82f));
+    DrawRectangleRoundedLinesEx(layout.btnMute, 0.28f, 8, 1.8f, audioMuted ? (Color){255, 85, 105, 255} : Fade(SKYBLUE, 0.72f));
+    DrawSpeakerIcon(layout.btnMute, audioMuted);
 
-    /* Mini Mute & Pause Buttons */
-    DrawRectangleRounded(layout.btnMute, 0.25f, 6, audioMuted ? Fade(RED, 0.4f) : Fade((Color){40, 55, 110, 255}, 0.8f));
-    DrawRectangleRoundedLinesEx(layout.btnMute, 0.25f, 6, 1.5f, audioMuted ? RED : Fade(SKYBLUE, 0.6f));
-    DrawTextFitted(audioMuted ? "X" : "M",
-                   (int)(layout.btnMute.x + layout.btnMute.width * 0.5f),
-                   (int)(layout.btnMute.y + layout.btnMute.height * 0.24f),
-                   (int)(layout.btnMute.height * 0.52f), (int)layout.btnMute.width,
-                   audioMuted ? WHITE : SKYBLUE);
-
-    DrawRectangleRounded(layout.btnPause, 0.25f, 6, Fade((Color){40, 55, 110, 255}, 0.8f));
-    DrawRectangleRoundedLinesEx(layout.btnPause, 0.25f, 6, 1.5f, Fade(GOLD, 0.6f));
-    DrawTextFitted("II",
-                   (int)(layout.btnPause.x + layout.btnPause.width * 0.5f),
-                   (int)(layout.btnPause.y + layout.btnPause.height * 0.24f),
-                   (int)(layout.btnPause.height * 0.52f), (int)layout.btnPause.width,
-                   GOLD);
+    DrawRectangleRounded(layout.btnPause, 0.28f, 8, Fade((Color){38, 56, 112, 255}, 0.82f));
+    DrawRectangleRoundedLinesEx(layout.btnPause, 0.28f, 8, 1.8f, Fade((Color){255, 220, 70, 255}, 0.72f));
+    DrawPauseIcon(layout.btnPause);
 
     DrawItemLegend();
 }
@@ -2557,12 +2603,10 @@ static void DrawMenuScreen(void) {
                    (int)cx, (int)(layout.safeY + layout.safeH - footFont - 10),
                    footFont, (int)(layout.safeW - 16), Fade(LIGHTGRAY, 0.72f));
 
-    /* Quick Mute button corner */
-    DrawRectangleRounded(layout.btnMute, 0.25f, 6, audioMuted ? Fade(RED, 0.4f) : Fade((Color){40, 55, 110, 255}, 0.7f));
-    DrawTextFitted(audioMuted ? "X" : "M",
-                   (int)(layout.btnMute.x + layout.btnMute.width * 0.5f),
-                   (int)(layout.btnMute.y + layout.btnMute.height * 0.24f),
-                   (int)(layout.btnMute.height * 0.5f), (int)layout.btnMute.width, WHITE);
+    /* Quick Mute vector icon button corner */
+    DrawRectangleRounded(layout.btnMute, 0.28f, 8, audioMuted ? Fade((Color){255, 65, 85, 255}, 0.25f) : Fade((Color){38, 56, 112, 255}, 0.78f));
+    DrawRectangleRoundedLinesEx(layout.btnMute, 0.28f, 8, 1.6f, audioMuted ? (Color){255, 85, 105, 255} : Fade(SKYBLUE, 0.68f));
+    DrawSpeakerIcon(layout.btnMute, audioMuted);
     if (IsPointPressedInRect(layout.btnMute)) { audioMuted = !audioMuted; PlaySfx(sfxClick); }
 
     EndDrawing();
@@ -3087,6 +3131,7 @@ int main(void) {
 
     while (applicationRunning && !WindowShouldClose()) {
         float dt = fminf(GetFrameTime(), 1.0f / 30.0f);
+        if (swipeFeedbackTimer > 0.0f) swipeFeedbackTimer = fmaxf(0.0f, swipeFeedbackTimer - dt);
         UpdateTouchEdge();
         ComputeLayout();
 
