@@ -1,0 +1,376 @@
+name: Build Windows EXE & Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 & Raylib 5.5
+        shell: pwsh
+        run: |
+          $url = "https://github.com/raysan5/raylib/releases/download/5.5/raylib-5.5_win64_mingw-w64.zip"
+          Invoke-WebRequest -Uri $url -OutFile raylib.zip -UseBasicParsing
+          Expand-Archive -Path raylib.zip -DestinationPath . -Force
+          Remove-Item raylib.zip
+
+      - name: Compile pacman.exe (static Raylib)
+        shell: pwsh
+        run: |
+          $rl = "raylib-5.5_win64_mingw-w64"
+          gcc -std=c99 -O2 -Wall -Wextra -Werror -mwindows `
+            -I"$rl/include" main.c `
+            -L"$rl/lib" -lraylib -lopengl32 -lgdi32 -lwinmm -lm `
+            -o pacman.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item pacman.exe | Select-Object Name, Length
+
+      - name: Package Windows bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-win | Out-Null
+          Copy-Item pacman.exe, pepper.png, apple.png, berry.png, Mushroom.png, background_menu.png, menu.mp3, game.mp3, records.txt dist-win/
+          Compress-Archive -Path dist-win/* -DestinationPath PacManDeluxe-Windows.zip -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pacman-windows
+          path: |
+            pacman.exe
+            PacManDeluxe-Windows.zip
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK & NDK 26
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0 ndk;26.1.10909125'
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential zip unzip python3-pil curl
+
+      - name: Download Raylib 5.5 source
+        run: |
+          curl -sSL https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz | tar -xz
+          mv raylib-5.5 /tmp/raylib
+
+      - name: Build libraylib.a & libmain.so (arm64-v8a + armeabi-v7a)
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/26.1.10909125"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          API=24
+          RAYLIB="/tmp/raylib"
+          GLUE_DIR="$NDK/sources/android/native_app_glue"
+
+          mkdir -p apk_build/lib/arm64-v8a apk_build/lib/armeabi-v7a
+
+          build_abi() {
+            local ABI="$1"
+            local RL_ARCH="$2"
+            local TRIPLE="$3"
+            local CC="$TOOLCHAIN/bin/${TRIPLE}${API}-clang"
+            local AR="$TOOLCHAIN/bin/llvm-ar"
+            local OBJ_DIR="/tmp/obj_${ABI}"
+            rm -rf "$OBJ_DIR" && mkdir -p "$OBJ_DIR"
+
+            echo "=== Building Raylib 5.5 for ${ABI} ==="
+            make -C "$RAYLIB/src" clean || true
+            make -C "$RAYLIB/src" -j"$(nproc)" \
+              PLATFORM=PLATFORM_ANDROID \
+              ANDROID_NDK="$NDK" \
+              ANDROID_ARCH="$RL_ARCH" \
+              ANDROID_API_VERSION="$API" \
+              CUSTOM_CFLAGS="-fPIC -O2 -ffunction-sections -fdata-sections" \
+              libraylib.a
+
+            cp "$RAYLIB/src/libraylib.a" "$OBJ_DIR/libraylib.a"
+
+            echo "=== Compiling native_app_glue + main.c for ${ABI} ==="
+            "$CC" -c -fPIC -O2 -DPLATFORM_ANDROID \
+              -I"$GLUE_DIR" \
+              "$GLUE_DIR/android_native_app_glue.c" \
+              -o "$OBJ_DIR/android_native_app_glue.o"
+
+            "$CC" -c -fPIC -std=c99 -O2 -Wall -Wextra -Werror \
+              -DPLATFORM_ANDROID -DGRAPHICS_API_OPENGL_ES2 \
+              -I"$RAYLIB/src" \
+              -I"$GLUE_DIR" \
+              main.c \
+              -o "$OBJ_DIR/main.o"
+
+            echo "=== Linking libmain.so for ${ABI} ==="
+            "$CC" -shared \
+              -Wl,-soname,libmain.so \
+              -Wl,--no-undefined \
+              -Wl,-z,noexecstack \
+              -Wl,-z,max-page-size=16384 \
+              -u ANativeActivity_onCreate \
+              "$OBJ_DIR/main.o" \
+              "$OBJ_DIR/android_native_app_glue.o" \
+              "$OBJ_DIR/libraylib.a" \
+              -llog -landroid -lEGL -lGLESv2 -lOpenSLES -latomic -ldl -lm -lc \
+              -o "apk_build/lib/${ABI}/libmain.so"
+
+            "$TOOLCHAIN/bin/llvm-strip" --strip-unneeded "apk_build/lib/${ABI}/libmain.so"
+            ls -lh "apk_build/lib/${ABI}/libmain.so"
+          }
+
+          build_abi "arm64-v8a" "arm64" "aarch64-linux-android"
+          build_abi "armeabi-v7a" "arm" "armv7a-linux-androideabi"
+
+      - name: Generate Android icons & optimize assets
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, math
+          from PIL import Image, ImageDraw
+
+          # 1. Draw crisp Pac-Man Deluxe launcher icons
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, sz in sizes.items():
+              out_dir = os.path.join("apk_build", "res", folder)
+              os.makedirs(out_dir, exist_ok=True)
+              img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+              d = ImageDraw.Draw(img)
+              pad = max(2, sz // 18)
+              rad = sz // 5
+              # Rounded dark neon background
+              d.rounded_rectangle([pad, pad, sz - pad, sz - pad], radius=rad, fill=(10, 14, 34, 255), outline=(52, 120, 255, 255), width=max(2, sz // 28))
+              # Glowing Pac-Man
+              cx, cy = sz * 0.44, sz * 0.50
+              r = sz * 0.28
+              d.pieslice([cx - r, cy - r, cx + r, cy + r], start=35, end=325, fill=(255, 224, 38, 255))
+              # Eye
+              er = max(1.5, sz * 0.04)
+              d.ellipse([cx - er * 0.4, cy - r * 0.58 - er, cx + er * 1.6, cy - r * 0.58 + er], fill=(15, 18, 35, 255))
+              # Pellets
+              pr = max(2, sz * 0.05)
+              for k in range(2):
+                  px = sz * (0.70 + k * 0.14)
+                  d.ellipse([px - pr, cy - pr, px + pr, cy + pr], fill=(255, 232, 168, 255))
+              img.save(os.path.join(out_dir, "ic_launcher.png"))
+
+          # 2. Copy & resize assets to keep APK fast and compact
+          os.makedirs("apk_build/assets", exist_ok=True)
+          for fname, max_dim in [
+              ("pepper.png", 160),
+              ("apple.png", 160),
+              ("berry.png", 160),
+              ("Mushroom.png", 160),
+              ("background_menu.png", 960),
+          ]:
+              if os.path.exists(fname):
+                  im = Image.open(fname).convert("RGBA")
+                  im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+                  im.save(os.path.join("apk_build", "assets", fname), optimize=True)
+          PY
+
+          cp menu.mp3 game.mp3 records.txt apk_build/assets/
+          ls -lh apk_build/assets/
+
+      - name: Generate Manifest, NativeLoader.java & package signed APK
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+          PLATFORM_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+
+          mkdir -p apk_build/src/com/arteshman/pacmandeluxe apk_build/obj apk_build/dex apk_build/res/values
+
+          cat > apk_build/res/values/strings.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Pac-Man Deluxe</string>
+          </resources>
+          XML
+
+          cat > apk_build/AndroidManifest.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.arteshman.pacmandeluxe"
+              android:versionCode="2"
+              android:versionName="2.0.0">
+              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+              <uses-feature android:glEsVersion="0x00020000" android:required="true" />
+              <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+              <application
+                  android:label="@string/app_name"
+                  android:icon="@mipmap/ic_launcher"
+                  android:hasCode="true"
+                  android:extractNativeLibs="true"
+                  android:allowBackup="true"
+                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                  <meta-data android:name="android.max_aspect" android:value="2.4" />
+                  <activity
+                      android:name="com.arteshman.pacmandeluxe.NativeLoader"
+                      android:label="@string/app_name"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode|density"
+                      android:exported="true">
+                      <meta-data android:name="android.app.lib_name" android:value="main" />
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          XML
+
+          cat > apk_build/src/com/arteshman/pacmandeluxe/NativeLoader.java <<'JAVA'
+          package com.arteshman.pacmandeluxe;
+
+          import android.app.NativeActivity;
+          import android.os.Bundle;
+          import android.view.View;
+
+          public class NativeLoader extends NativeActivity {
+              static {
+                  System.loadLibrary("main");
+              }
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  hideSystemUI();
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) hideSystemUI();
+              }
+
+              private void hideSystemUI() {
+                  View decor = getWindow().getDecorView();
+                  decor.setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_FULLSCREEN
+                  );
+              }
+          }
+          JAVA
+
+          # Compile resources and generate R.java
+          "$BUILD_TOOLS/aapt" package -f -m \
+            -J apk_build/src \
+            -M apk_build/AndroidManifest.xml \
+            -S apk_build/res \
+            -I "$PLATFORM_JAR"
+
+          # Compile Java loader -> classes.dex
+          javac --release 8 -classpath "$PLATFORM_JAR" -d apk_build/obj \
+            apk_build/src/com/arteshman/pacmandeluxe/R.java \
+            apk_build/src/com/arteshman/pacmandeluxe/NativeLoader.java
+
+          "$BUILD_TOOLS/d8" --lib "$PLATFORM_JAR" --min-api 24 --output apk_build/dex \
+            apk_build/obj/com/arteshman/pacmandeluxe/*.class
+
+          # Package APK with assets and native libs
+          "$BUILD_TOOLS/aapt" package -f \
+            -M apk_build/AndroidManifest.xml \
+            -S apk_build/res \
+            -A apk_build/assets \
+            -I "$PLATFORM_JAR" \
+            -F apk_build/unaligned.apk
+
+          (cd apk_build && zip -u unaligned.apk lib/arm64-v8a/libmain.so lib/armeabi-v7a/libmain.so)
+          (cd apk_build/dex && zip -u ../unaligned.apk classes.dex)
+
+          "$BUILD_TOOLS/zipalign" -f -p 4 apk_build/unaligned.apk apk_build/aligned.apk
+
+          keytool -genkeypair -noprompt \
+            -keystore apk_build/release.keystore \
+            -alias pacman \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass pacmandeluxe -keypass pacmandeluxe \
+            -dname "CN=ARTESHMAN, OU=AUT, O=PacManDeluxe, L=Tehran, C=IR"
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks apk_build/release.keystore \
+            --ks-key-alias pacman \
+            --ks-pass pass:pacmandeluxe \
+            --key-pass pass:pacmandeluxe \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out PacManDeluxe.apk \
+            apk_build/aligned.apk
+
+          "$BUILD_TOOLS/apksigner" verify --verbose PacManDeluxe.apk
+          ls -lh PacManDeluxe.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pacman-android-apk
+          path: PacManDeluxe.apk
+
+  release:
+    needs: [ build-windows, build-android ]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: pacman-windows
+          path: release-files
+
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: pacman-android-apk
+          path: release-files
+
+      - name: Create or update GitHub Release v2.0.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.0
+          name: Pac-Man Deluxe v2.0.0 (Windows EXE + Android APK)
+          body: |
+            ### Pac-Man Deluxe v2.0.0 — Pure C99 / Raylib 5.5
+            - **Fixed:** Ghost/player spawn overlaps on Maps 2 & 3, tunnel wrap teleporting, pause `[M]` mute conflict, broken `records.txt` date parsing, and Android internal storage persistence.
+            - **Upgraded:** Classic Blinky (Cruise Elroy), Pinky (4-tile ambush), Inky (pincer vector), Clyde (shy retreat), scatter/chase cycles, frightened fleeing + reverse on power berry, staggered ghost house release, cornering assist, hitstop, dying animation, level clear fanfare, and 4 connected neon mazes.
+            - **Audio:** Built-in procedural retro arcade SFX synthesizer (waka-waka, power pellet, ghost crunch, bonus, 1UP, death, level clear) + optional background music.
+            - **Android APK:** Responsive portrait layout with safe-area padding (zero clipping on any phone), swipe gestures + neon D-Pad, tappable on-screen arcade keyboard, and `arm64-v8a` + `armeabi-v7a` support.
+          files: |
+            release-files/pacman.exe
+            release-files/PacManDeluxe-Windows.zip
+            release-files/PacManDeluxe.apk

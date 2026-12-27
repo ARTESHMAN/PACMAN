@@ -1,4 +1,9 @@
 pacman
 *.exe
+*.apk
 *.o
+*.a
+*.so
 .vscode/
+apk_build/
+dist-win/

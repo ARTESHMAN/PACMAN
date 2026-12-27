@@ -1,131 +1,72 @@
-# Pac-Man Deluxe (Raylib Edition)
+# Pac-Man Deluxe v2.0 (Pure C99 / Raylib 5.5)
 
 [![Language](https://img.shields.io/badge/Language-C99-blue.svg)](https://en.wikipedia.org/wiki/C99)
-[![Library](https://img.shields.io/badge/Library-Raylib%205.0-red.svg)](https://www.raylib.com/)
-[![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey.svg)](#)
+[![Library](https://img.shields.io/badge/Library-Raylib%205.5-red.svg)](https://www.raylib.com/)
+[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-brightgreen.svg)](#downloads)
 
-A feature-rich 2D arcade recreation of classic Pac-Man built in C using **Raylib**. Developed as a Fundamentals of Programming (BP) course project at Amirkabir University of Technology.
+A polished, arcade-accurate **Pac-Man Deluxe** built **100% in C99** using **Raylib 5.5**, originally created as a Fundamentals of Programming (BP) project at Amirkabir University of Technology.
 
 ---
 
-## Key Features
+## Downloads (Windows `.exe` & Android `.apk`)
 
-* **Multi-Level Campaign Architecture:**
-  * **3 Distinct Mazes:** *Classic Labyrinth*, *The Citadel*, and *The Twin Vaults*.
-  * **Continuous Progression:** Clearing all food pellets triggers celebratory particle fireworks, grants a level completion bonus, and seamlessly advances to the next maze while respawning all items.
-* **Corridor-Assisted Movement Engine:**
-  * Waypoint tile-navigation system eliminating wall-clipping and corner snags.
-  * Turn buffering allowing responsive directional changes before reaching alley openings.
-* **Distinct Ghost Personalities & States:**
-  * **Blinky (Red):** Direct target chaser using Manhattan-distance waypoint routing.
-  * **Pinky (Pink):** Ambush predator anticipating Pac-Man's path three tiles ahead.
-  * **Inky (Sky Blue):** Dynamic flanker alternating between aggressive pincer moves and corner retreats.
-  * **Clyde (Orange):** Territorial patrol ghost that scatters when Pac-Man gets too close.
-  * **Frightened & Recovery Mode:** Eating power berries turns ghosts vulnerable, causing them to flee and flash white before returning to normal.
-  * **Ghost House Respawn:** Eaten ghosts return to the central bullpen before resuming pursuit.
-* **Items, Hazards & Power-Ups:**
-  * **Pizza Pellets:** Core objective points scattered throughout corridors.
-  * **Power Berry:** Activates Ghost Hunt mode for 8 seconds, enabling Pac-Man to eat vulnerable ghosts for bonus score multipliers.
-  * **Chili Pepper:** Provides an immediate 7-second speed boost.
-  * **Golden Apple:** Restores 1 life (up to a 3-heart maximum).
-  * **Poison Mushroom:** Dangerous hazard tile that deducts 1 life on contact.
-* **Visual Polish & Procedural Fallbacks:**
-  * Built-in vector graphics fallbacks: renders crisp procedural animations (animated chomping mouth, ghost skirts, tracking eyes) even if `.png` assets are absent.
-  * Screen-shake trauma effects upon taking damage.
-  * Particle explosions on eating pellets, picking up fruits, and catching ghosts.
-  * Floating floating-point score popups (`+100`, `+200`, `POWER UP!`).
-* **Game Management & Leaderboard:**
-  * Custom callsign/pilot tag input screen with real-time text editing.
-  * Persistent local leaderboard stored in `records.txt`, sorted dynamically by high score.
-  * In-game pause menu preserving state with quick resume or safe exit to main menu.
+Every push to `main` automatically builds and publishes ready-to-run binaries via GitHub Actions:
+- **GitHub Releases:** [`v2.0.0`](https://github.com/ARTESHMAN/PACMAN/releases/latest)
+  - `PacManDeluxe-Windows.zip` — Windows `pacman.exe` + all assets
+  - `pacman.exe` — Standalone static Windows executable
+  - `PacManDeluxe.apk` — Signed Android APK (`arm64-v8a` + `armeabi-v7a`, Android 7.0+)
+
+---
+
+## What's New in v2.0
+
+### Bug Fixes
+- Fixed instant-death **ghost/player spawn overlaps** on Levels 2 and 3.
+- Fixed **wrap tunnel teleporting** — Pac-Man and ghosts now glide smoothly out one side and enter the opposite side.
+- Fixed **Pause `[M]` key conflict** (`M` now strictly toggles Mute everywhere; `Q` returns to menu).
+- Fixed **`records.txt` parser** (handles legacy dates with spaces and sanitizes callsigns) and added **Android internal storage persistence**.
+- Fixed oversized sprite VRAM usage (resizes large PNGs at load time for silky-smooth 60 FPS on phones).
+- Zero compiler warnings under `-std=c99 -O2 -Wall -Wextra -Werror`.
+
+### Gameplay & Classic Arcade AI
+- **4 Verified Neon Mazes** (*Classic Labyrinth*, *Emerald Citadel*, *Synthwave Vaults*, *Crimson Reactor*) with distinct color themes, connected neon walls, and glowing pink ghost house gates.
+- **Authentic Ghost AI Personalities:**
+  - **Blinky (Red):** Direct chaser + *Cruise Elroy* speed boost as pellets run low.
+  - **Pinky (Pink):** Ambusher targeting 4 tiles ahead of Pac-Man.
+  - **Inky (Cyan):** Pincer vector AI using both Blinky and Pac-Man positions.
+  - **Clyde (Orange):** Chases from afar, retreats to bottom-left corner when close.
+- **Scatter / Chase Wave Cycle** + **Staggered Ghost Release** + **Frightened Mode** (ghosts immediately reverse and actively flee away, flashing white before recovery).
+- **Responsive Controls:** Input buffering, corner-cut assist, instant 180° reversal, **hitstop**, **READY!** countdown, **dying animation**, and **level clear fireworks**.
+- **Built-in Retro Arcade SFX:** Procedural PCM waveforms synthesized in pure C (`waka-waka`, power pellet, ghost crunch, bonus chime, 1UP, death warble, level clear fanfare).
+- **Android-Ready Responsive UI:** Dynamic portrait/landscape layout with safe-area padding (zero clipping on notches/rounded screens), swipe gestures + neon D-Pad, tappable arcade callsign keyboard, and Android Back button support.
 
 ---
 
 ## Controls
 
-| Key | Action | Context |
+| Action | Desktop | Android / Touch |
 | :--- | :--- | :--- |
-| **W / Up Arrow** | Move Up | In-Game |
-| **S / Down Arrow** | Move Down | In-Game |
-| **A / Left Arrow** | Move Left | In-Game |
-| **D / Right Arrow** | Move Right | In-Game |
-| **P / ESC** | Pause Game / Open Pause Menu | In-Game |
-| **M** | Toggle Sound / Music Mute | In-Game |
-| **1, 2, 3 / Enter** | Select Menu Options | Main Menu |
-| **Backspace** | Delete Character | Pilot Tag Input |
-| **Enter** | Confirm Selection / Launch Mission | Global |
+| Move | `W A S D` or Arrow Keys | On-screen D-Pad or Swipe anywhere |
+| Pause / Resume | `P` or `ESC` | `II` button or Back button |
+| Mute Audio | `M` | `M` button |
+| Quit to Menu (Paused) | `Q` | `MAIN MENU` button |
+| Fullscreen | `F11` | Automatic fullscreen immersive |
 
 ---
 
-## Collectibles & Entities
+## Build From Source
 
-| Sprite / Item | Effect | Score |
-| :--- | :--- | :--- |
-| **Pizza Pellet** (`pizza.png`) | Standard maze pellet. Clearing all respawns the board. | +10 |
-| **Power Berry** (`berry.png`) | Triggers 8-second Ghost Hunt mode. | +50 |
-| **Chili Pepper** (`pepper.png`) | Accelerates movement speed for 7 seconds. | +100 |
-| **Apple** (`apple.png`) | Grants +1 Extra Life (max 3 lives). | +100 |
-| **Mushroom** (`Mushroom.png`) | Hazard: Deducts 1 life and causes screen shake. | 0 |
-| **Scared Ghost** | Eaten during Power Berry mode; sends ghost home. | +200 |
-
----
-
-## Project Structure
-
-```text
-PACMAN/
-├── main.c                  # Core state machine, game loop, AI, and renderer
-├── records.txt             # High score file (auto-generated)
-├── pacman.png              # Optional texture: Pac-Man
-├── ghost.png               # Optional texture: Normal Ghost
-├── ghostc.png              # Optional texture: Frightened Ghost
-├── pizza.png               # Optional texture: Food pellet
-├── pepper.png              # Optional texture: Speed booster
-├── berry.png               # Optional texture: Power pellet
-├── apple.png               # Optional texture: Extra life
-├── Mushroom.png            # Optional texture: Hazard
-├── heart.png               # Optional texture: HUD lives
-├── background_menu.png     # Optional texture: Main menu backdrop
-├── game.mp3                # In-game music track
-└── menu.mp3                # Menu ambient music
-
+### Windows (MinGW-w64 + Raylib 5.5)
+```bash
+gcc -std=c99 -O2 -Wall -Wextra -Werror -mwindows -I<raylib>/include main.c -L<raylib>/lib -lraylib -lopengl32 -lgdi32 -lwinmm -lm -o pacman.exe
 ```
 
----
-
-## Compilation & Installation
-
-### Prerequisites
-
-* C99-compliant compiler (`gcc` or `clang`)
-* [Raylib 5.0+](https://www.raylib.com/?utm_source=gemini) installed on your system
-
-### Linux (Arch / Ubuntu / Debian / Fedora)
-
+### Linux
 ```bash
-gcc main.c -lraylib -lGL -lm -lpthread -ldl -lrt -lX11 -o pacman
-./pacman
-
-```
-
-### Windows (MinGW-w64 / MSYS2 / w64devkit)
-
-```bash
-gcc main.c -lraylib -lopengl32 -lgdi32 -lwinmm -o pacman.exe
-pacman.exe
-
+gcc -std=c99 -O2 -Wall -Wextra main.c -lraylib -lGL -lm -lpthread -ldl -lrt -lX11 -o pacman
 ```
 
 ### macOS
-
 ```bash
-gcc main.c -lraylib -framework OpenGL -framework Cocoa -framework IOKit -framework CoreVideo -o pacman
-./pacman
-
+gcc -std=c99 -O2 -Wall -Wextra main.c -lraylib -framework OpenGL -framework Cocoa -framework IOKit -framework CoreVideo -o pacman
 ```
-
----
-
-## Author & Academic Notice
-
-Developed as a Base Programming (BP) project at **Amirkabir University of Technology (Tehran Polytechnic)**. Provided for educational, reference, and demonstration purposes.
