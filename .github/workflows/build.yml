@@ -521,6 +521,7 @@ jobs:
           arch=('x86_64')
           license=('MIT')
           depends=('glibc' 'alsa-lib' 'libx11' 'libglvnd')
+          options=('!strip' '!debug')
           package() {
             install -Dm755 "$srcdir/pacman-deluxe" "$pkgdir/usr/bin/pacman-deluxe"
             install -Dm644 "$srcdir/pacman-deluxe.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/pacman-deluxe.png"
@@ -538,7 +539,7 @@ jobs:
           PKGB
           chown -R builder:builder /tmp/archpkg
           su - builder -c "cd /tmp/archpkg && makepkg --noextract -f --nodeps"
-          cp /tmp/archpkg/pacman-deluxe-*.pkg.tar.zst PacManDeluxe-Arch-2.5.0-x86_64.pkg.tar.zst
+          cp /tmp/archpkg/pacman-deluxe-2.5.0-1-x86_64.pkg.tar.zst PacManDeluxe-Arch-2.5.0-x86_64.pkg.tar.zst
           ls -lh PacManDeluxe-Arch-x86_64.tar.gz PacManDeluxe-Arch-2.5.0-x86_64.pkg.tar.zst
 
       - name: Upload Arch Linux artifacts
