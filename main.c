@@ -16,14 +16,31 @@
 extern struct android_app *GetAndroidApp(void);
 #endif
 
+#if defined(EMBED_DESKTOP_ASSETS)
+extern const unsigned char _binary_music_menu_mp3_start[];
+extern const unsigned char _binary_music_menu_mp3_end[];
+extern const unsigned char _binary_music_level1_mp3_start[];
+extern const unsigned char _binary_music_level1_mp3_end[];
+extern const unsigned char _binary_music_level2_mp3_start[];
+extern const unsigned char _binary_music_level2_mp3_end[];
+extern const unsigned char _binary_music_hunt_mp3_start[];
+extern const unsigned char _binary_music_hunt_mp3_end[];
+extern const unsigned char _binary_music_records_mp3_start[];
+extern const unsigned char _binary_music_records_mp3_end[];
+extern const unsigned char _binary_music_gameover_mp3_start[];
+extern const unsigned char _binary_music_gameover_mp3_end[];
+extern const unsigned char _binary_background_menu_png_start[];
+extern const unsigned char _binary_background_menu_png_end[];
+#endif
+
 /* -------------------------------------------------------------------------- */
 /* Constants & Configuration                                                  */
 /* -------------------------------------------------------------------------- */
 
-#define DEFAULT_WIN_WIDTH  960
-#define DEFAULT_WIN_HEIGHT 760
+#define DEFAULT_WIN_WIDTH  900
+#define DEFAULT_WIN_HEIGHT 640
 #define MIN_WIN_WIDTH      420
-#define MIN_WIN_HEIGHT     520
+#define MIN_WIN_HEIGHT     480
 
 #define MAP_COLS 19
 #define MAP_ROWS 15
@@ -736,6 +753,16 @@ static void InitStoragePath(void) {
     if (app && app->activity && app->activity->internalDataPath) {
         snprintf(recordsPath, sizeof(recordsPath), "%s/records.txt", app->activity->internalDataPath);
         touchModeEnabled = true;
+        return;
+    }
+#else
+    if (FileExists("records.txt")) {
+        snprintf(recordsPath, sizeof(recordsPath), "records.txt");
+        return;
+    }
+    const char *appDir = GetApplicationDirectory();
+    if (appDir && appDir[0]) {
+        snprintf(recordsPath, sizeof(recordsPath), "%srecords.txt", appDir);
         return;
     }
 #endif
@@ -2461,48 +2488,55 @@ static void DrawMenuScreen(void) {
         DrawTexturePro(texBackground,
                        (Rectangle){0, 0, (float)texBackground.width, (float)texBackground.height},
                        (Rectangle){0, 0, layout.screenW, layout.screenH},
-                       (Vector2){0, 0}, 0.0f, Fade(WHITE, 0.14f));
+                       (Vector2){0, 0}, 0.0f, Fade(WHITE, 0.24f));
     }
     DrawStarfield();
 
     float cx = layout.safeX + layout.safeW * 0.5f;
     float s = layout.uiScale;
+    float footerH = 34.0f;
+    float usableH = layout.safeH - footerH;
 
     /* Title */
-    float titleY = layout.safeY + layout.safeH * 0.09f;
-    int titleSize = (int)Clamp(54 * s, 28, 66);
+    float titleY = layout.safeY + usableH * 0.06f;
+    int titleSize = (int)Clamp(54 * s, 28, 64);
     DrawTextFitted("PAC-MAN", (int)cx + 3, (int)titleY + 3, titleSize, (int)(layout.safeW - 20), Fade(ORANGE, 0.55f));
     DrawTextFitted("PAC-MAN", (int)cx, (int)titleY, titleSize, (int)(layout.safeW - 20), (Color){255, 224, 38, 255});
-    DrawTextFitted("DELUXE", (int)cx, (int)(titleY + titleSize * 0.96f), (int)Clamp(30 * s, 18, 38), (int)(layout.safeW - 20), SKYBLUE);
+    int subSize = (int)Clamp(28 * s, 16, 36);
+    DrawTextFitted("DELUXE", (int)cx, (int)(titleY + titleSize * 0.94f), subSize, (int)(layout.safeW - 20), SKYBLUE);
 
-    /* Animated attract-mode chase band */
-    float chaseY = titleY + titleSize * 1.95f + 22 * s;
+    /* Animated attract-mode chase band (clipped smoothly, ghosts stay grouped!) */
+    float chaseY = titleY + titleSize * 0.94f + subSize + Clamp(28 * s, 18, 38);
     float t = (float)GetTime();
-    float span = layout.safeW * 0.78f;
+    float span = layout.safeW * 0.80f;
     float leftEdge = cx - span * 0.5f;
-    float runnerX = leftEdge + fmodf(t * span * 0.28f, span);
-    float rSz = Clamp(16 * s, 11, 22);
+    float rSz = Clamp(16 * s, 11, 21);
+    float packLen = span + rSz * 16.0f;
+    float runnerX = (leftEdge - rSz * 2.0f) + fmodf(t * span * 0.30f, packLen);
+    BeginScissorMode((int)leftEdge, (int)(chaseY - rSz * 2.0f), (int)span, (int)(rSz * 4.0f));
     for (int p = 0; p < 10; ++p) {
         float px = leftEdge + (span / 9.0f) * p;
         if (px > runnerX + rSz) DrawCircleV((Vector2){px, chaseY}, fmaxf(2.5f, rSz * 0.22f), (Color){255, 232, 168, 255});
     }
     DrawPacmanSprite((Vector2){runnerX, chaseY}, rSz, 0.0f, 12 + 42 * fabsf(sinf(t * 14)), false);
     for (int g = 0; g < MAX_GHOSTS; ++g) {
-        float gx = runnerX - (g + 1) * rSz * 2.5f;
-        if (gx < leftEdge) gx += span;
+        float gx = runnerX - (g + 1) * rSz * 2.55f;
         DrawGhostSprite((Vector2){gx, chaseY}, rSz * 0.92f, GHOST_COLORS[g], 1, 0, false, false, false, t);
     }
+    EndScissorMode();
 
     /* High score badge */
-    DrawTextFitted(TextFormat("BEST SCORE: %06d", highScore), (int)cx, (int)(chaseY + rSz * 2.0f),
+    float badgeY = chaseY + rSz * 1.9f;
+    DrawTextFitted(TextFormat("BEST SCORE: %06d", highScore), (int)cx, (int)badgeY,
                    (int)Clamp(18 * s, 13, 22), (int)(layout.safeW - 20), GOLD);
 
-    /* Buttons */
-    float btnW = fminf(layout.safeW - 36, Clamp(340 * s, 230, 440));
-    float btnH = Clamp(56 * s, 44, 68);
-    float gap = Clamp(14 * s, 10, 20);
-    float startY = chaseY + rSz * 3.8f + gap;
-    float maxStartY = layout.safeY + layout.safeH - (btnH * 3 + gap * 2) - 52;
+    /* Buttons — guaranteed to fit cleanly above footer! */
+    float btnW = fminf(layout.safeW - 36, Clamp(340 * s, 230, 420));
+    float btnH = Clamp(52 * s, 40, 62);
+    float gap = Clamp(12 * s, 8, 18);
+    float btnBlockH = btnH * 3 + gap * 2;
+    float startY = badgeY + Clamp(34 * s, 24, 44);
+    float maxStartY = layout.safeY + usableH - btnBlockH - 12.0f;
     if (startY > maxStartY) startY = maxStartY;
 
     if (DrawMenuButton((Rectangle){cx - btnW * 0.5f, startY, btnW, btnH}, "START GAME", (Color){255, 220, 50, 255}, menuSelection == 0)) start = true;
@@ -2518,8 +2552,10 @@ static void DrawMenuScreen(void) {
     if (DrawMenuButton((Rectangle){cx - btnW * 0.5f, startY + (btnH + gap) * 2, btnW, btnH}, "QUIT", (Color){255, 85, 100, 255}, menuSelection == 2)) quit = true;
 #endif
 
-    DrawTextFitted("Amirkabir University - Pure C / Raylib", (int)cx, (int)(layout.safeY + layout.safeH - 28),
-                   (int)Clamp(13 * s, 10, 16), (int)(layout.safeW - 16), Fade(LIGHTGRAY, 0.65f));
+    int footFont = (int)Clamp(13 * s, 10, 15);
+    DrawTextFitted("Amirkabir University - Pure C / Raylib  |  [F11] Fullscreen  [M] Mute",
+                   (int)cx, (int)(layout.safeY + layout.safeH - footFont - 10),
+                   footFont, (int)(layout.safeW - 16), Fade(LIGHTGRAY, 0.72f));
 
     /* Quick Mute button corner */
     DrawRectangleRounded(layout.btnMute, 0.25f, 6, audioMuted ? Fade(RED, 0.4f) : Fade((Color){40, 55, 110, 255}, 0.7f));
@@ -2798,6 +2834,7 @@ static Texture2D LoadEmbeddedTexture(const unsigned char *data, int dataSize) {
     return tex;
 }
 
+#if !defined(EMBED_DESKTOP_ASSETS)
 static bool ResolveAssetPath(const char *fileName, char *outPath, size_t outSize) {
     if (FileExists(fileName)) {
         snprintf(outPath, outSize, "%s", fileName);
@@ -2836,6 +2873,7 @@ static Texture2D LoadOptimizedTexture(const char *path, int maxDim) {
     if (tex.id != 0) SetTextureFilter(tex, TEXTURE_FILTER_BILINEAR);
     return tex;
 }
+#endif
 
 static void LoadAssets(void) {
     /* Load ALL game item icons from embedded pure C memory buffers (100% standalone!) */
@@ -2846,10 +2884,41 @@ static void LoadAssets(void) {
     texBerry = LoadEmbeddedTexture(ICON_BERRY_PNG, ICON_BERRY_PNG_LEN);
     texMushroom = LoadEmbeddedTexture(ICON_MUSHROOM_PNG, ICON_MUSHROOM_PNG_LEN);
 
-    /* Optional menu backdrop */
+    /* Menu backdrop (embedded on desktop so single-file EXE looks great!) */
+#if defined(EMBED_DESKTOP_ASSETS)
+    {
+        int bgLen = (int)(_binary_background_menu_png_end - _binary_background_menu_png_start);
+        texBackground = LoadEmbeddedTexture(_binary_background_menu_png_start, bgLen);
+    }
+#else
     texBackground = LoadOptimizedTexture("background_menu.png", 960);
+#endif
 
     if (hasAudioDevice) {
+#if defined(EMBED_DESKTOP_ASSETS)
+        const unsigned char *starts[TRACK_COUNT] = {
+            _binary_music_menu_mp3_start,
+            _binary_music_level1_mp3_start,
+            _binary_music_level2_mp3_start,
+            _binary_music_hunt_mp3_start,
+            _binary_music_records_mp3_start,
+            _binary_music_gameover_mp3_start
+        };
+        const unsigned char *ends[TRACK_COUNT] = {
+            _binary_music_menu_mp3_end,
+            _binary_music_level1_mp3_end,
+            _binary_music_level2_mp3_end,
+            _binary_music_hunt_mp3_end,
+            _binary_music_records_mp3_end,
+            _binary_music_gameover_mp3_end
+        };
+        for (int i = 0; i < TRACK_COUNT; ++i) {
+            int dataLen = (int)(ends[i] - starts[i]);
+            musicTracks[i] = LoadMusicStreamFromMemory(".mp3", starts[i], dataLen);
+            musicTracks[i].looping = true;
+            trackLoaded[i] = (musicTracks[i].frameCount > 0);
+        }
+#else
         static const char *TRACK_FILES[TRACK_COUNT] = {
             "music_menu.mp3",
             "music_level1.mp3",
@@ -2873,9 +2942,10 @@ static void LoadAssets(void) {
                 ResolveAssetPath(FALLBACK_FILES[i], path, sizeof(path))) {
                 musicTracks[i] = LoadMusicStream(path);
                 musicTracks[i].looping = true;
-                trackLoaded[i] = true;
+                trackLoaded[i] = (musicTracks[i].frameCount > 0);
             }
         }
+#endif
     }
 }
 
@@ -2937,10 +3007,14 @@ static void SetAudioForState(void) {
         activeTrack = desired;
         if (activeTrack >= 0 && activeTrack < TRACK_COUNT && trackLoaded[activeTrack]) {
             PlayMusicStream(musicTracks[activeTrack]);
+            SetMusicVolume(musicTracks[activeTrack], targetVol);
         }
     }
 
     if (activeTrack >= 0 && activeTrack < TRACK_COUNT && trackLoaded[activeTrack]) {
+        if (!IsMusicStreamPlaying(musicTracks[activeTrack])) {
+            PlayMusicStream(musicTracks[activeTrack]);
+        }
         SetMusicVolume(musicTracks[activeTrack], targetVol);
         UpdateMusicStream(musicTracks[activeTrack]);
     }
@@ -2979,6 +3053,20 @@ int main(void) {
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(DEFAULT_WIN_WIDTH, DEFAULT_WIN_HEIGHT, "Pac-Man Deluxe - Pure C / Raylib");
     SetWindowMinSize(MIN_WIN_WIDTH, MIN_WIN_HEIGHT);
+    {
+        /* Fit window comfortably above taskbar even on 1366x768 laptops! */
+        int mon = GetCurrentMonitor();
+        int mw = GetMonitorWidth(mon);
+        int mh = GetMonitorHeight(mon);
+        if (mw > 0 && mh > 0) {
+            int ww = (DEFAULT_WIN_WIDTH > mw - 60) ? (mw - 60) : DEFAULT_WIN_WIDTH;
+            int wh = (DEFAULT_WIN_HEIGHT > mh - 104) ? (mh - 104) : DEFAULT_WIN_HEIGHT;
+            if (ww < MIN_WIN_WIDTH) ww = MIN_WIN_WIDTH;
+            if (wh < MIN_WIN_HEIGHT) wh = MIN_WIN_HEIGHT;
+            SetWindowSize(ww, wh);
+            SetWindowPosition((mw - ww) / 2, (mh - wh) / 2 - 14);
+        }
+    }
 #endif
 
     SetTargetFPS(60);
@@ -2995,6 +3083,7 @@ int main(void) {
     ComputeLayout();
     LoadLevel(0, false, false);
     currentState = STATE_MENU;
+    SetAudioForState();
 
     while (applicationRunning && !WindowShouldClose()) {
         float dt = fminf(GetFrameTime(), 1.0f / 30.0f);

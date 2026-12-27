@@ -23,12 +23,20 @@ jobs:
           Expand-Archive -Path raylib.zip -DestinationPath . -Force
           Remove-Item raylib.zip
 
-      - name: Compile pacman.exe (static Raylib)
+      - name: Compile standalone pacman.exe (embedded icons, backdrop & all 6 music tracks!)
         shell: pwsh
         run: |
           $rl = "raylib-5.5_win64_mingw-w64"
-          gcc -std=c99 -O2 -Wall -Wextra -Werror -mwindows `
-            -I"$rl/include" main.c `
+          $bins = @("music_menu.mp3","music_level1.mp3","music_level2.mp3","music_hunt.mp3","music_records.mp3","music_gameover.mp3","background_menu.png")
+          $objs = @()
+          foreach ($f in $bins) {
+            $o = "embed_$($f -replace '[^a-zA-Z0-9]', '_').o"
+            objcopy -I binary -O pe-x86-64 -B i386:x86-64 --rename-section .data=.rodata,alloc,load,readonly,data,contents "$f" "$o"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $objs += $o
+          }
+          gcc -std=c99 -O2 -Wall -Wextra -Werror -mwindows -DEMBED_DESKTOP_ASSETS `
+            -I"$rl/include" main.c $objs `
             -L"$rl/lib" -lraylib -lopengl32 -lgdi32 -lwinmm -lm `
             -o pacman.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -38,7 +46,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist-win | Out-Null
-          Copy-Item pacman.exe, music_menu.mp3, music_level1.mp3, music_level2.mp3, music_hunt.mp3, music_records.mp3, music_gameover.mp3, background_menu.png, records.txt dist-win/
+          Copy-Item pacman.exe, records.txt dist-win/
           Compress-Archive -Path dist-win/* -DestinationPath PacManDeluxe-Windows.zip -Force
 
       - name: Upload Windows artifact
@@ -358,23 +366,18 @@ jobs:
           name: pacman-android-apk
           path: release-files
 
-      - name: Create or update GitHub Release v2.2.0
+      - name: Create or update GitHub Release v2.3.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.2.0
-          name: Pac-Man Deluxe v2.2.0 (Full Chiptune Soundtrack + Embedded Icons)
+          tag_name: v2.3.0
+          name: Pac-Man Deluxe v2.3.0 (True Single-File EXE + Fixed Screen Fit + Full Audio)
           body: |
-            ### Pac-Man Deluxe v2.2.0 — Dynamic Per-Section Chiptune Soundtrack
-            - **6 CC0 Retro Arcade Tracks:**
-              - **Main Menu & Callsign Input:** `music_menu.mp3`
-              - **Stages 1 & 3:** `music_level1.mp3`
-              - **Stages 2 & 4:** `music_level2.mp3`
-              - **Ghost Hunt / Power-Up Mode:** `music_hunt.mp3` (switches dynamically when you grab a Power Star!)
-              - **Hall of Fame:** `music_records.mp3`
-              - **Game Over:** `music_gameover.mp3`
-            - **Smooth Ducking:** Volume lowers softly during Pause and Dying sequences so SFX cut through cleanly.
-            - **Lighter APK & ZIP:** Replaced the old 8.3 MB two-track audio with a crisp 6.5 MB six-track CC0 soundtrack!
-            - Credits: *5 Chiptunes (Action)* by Juhani Junkala (CC0, OpenGameArt.org) & *Game Over (Diamond Dust)* (CC0, OpenGameArt.org).
+            ### Pac-Man Deluxe v2.3.0 — True Single-File EXE & Laptop Fit Fix
+            - **100% Standalone `pacman.exe`:** All 6 CC0 arcade music tracks (`LoadMusicStreamFromMemory`), menu backdrop (`background_menu.png`), and all 6 crisp icons are now embedded directly inside `pacman.exe`! Drop `pacman.exe` literally anywhere and enjoy instant music, SFX, backdrop, and icons!
+            - **Fixed Screen Clipping (`1366x768` & Laptops):** Auto-sizes and centers the window cleanly above the Windows taskbar (`900x640`, clamped to monitor usable height). Bottom footer text is never clipped!
+            - **Fixed Attract-Mode Animation:** Pac-Man and all 4 ghosts now stay cleanly grouped inside the scissor band instead of splitting apart.
+            - **Audio Reliability:** Ensures `PlayMusicStream` starts immediately on frame 1 and verifies playback state every frame.
+            - **Android APK:** Cleanly loads all 6 tracks and assets from APK storage with portrait safe-area layout.
           files: |
             release-files/pacman.exe
             release-files/PacManDeluxe-Windows.zip
