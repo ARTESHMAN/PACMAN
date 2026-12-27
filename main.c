@@ -1,5 +1,6 @@
 #include <raylib.h>
 #include <raymath.h>
+#include "assets_embedded.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -398,7 +399,9 @@ static int ghostHouseHomeRow = 7;
 static bool swipeActive = false;
 static Vector2 swipeStart = {0, 0};
 
-/* Optional Textures (resized at load time for low RAM on Android) */
+/* Embedded crisp 128x128 RGBA icons (always available, even standalone!) */
+static Texture2D texHeart = {0};
+static Texture2D texPower = {0};
 static Texture2D texPepper = {0};
 static Texture2D texApple = {0};
 static Texture2D texBerry = {0};
@@ -974,11 +977,11 @@ static void ComputeLayout(void) {
 
     layout.hudHeight = Clamp(layout.portrait ? layout.safeH * 0.115f : layout.safeH * 0.118f, 64.0f, 130.0f);
 
-    float footerReserve = 24.0f;
+    float footerReserve = Clamp(layout.safeH * 0.068f, 34.0f, 52.0f);
     if (layout.showTouchControls && layout.portrait) {
-        footerReserve = Clamp(layout.safeH * 0.30f, 180.0f, 460.0f);
+        footerReserve = Clamp(layout.safeH * 0.34f, 215.0f, 500.0f);
     } else if (layout.showTouchControls && !layout.portrait) {
-        footerReserve = 18.0f;
+        footerReserve = Clamp(layout.safeH * 0.065f, 32.0f, 48.0f);
     }
 
     float availW = layout.safeW;
@@ -1009,16 +1012,17 @@ static void ComputeLayout(void) {
 
     /* Touch D-Pad geometry */
     if (layout.portrait) {
-        float spaceBelow = (layout.safeY + layout.safeH) - (layout.mazeY + layout.mazeH);
-        float maxPad = fminf(layout.safeW * 0.66f, spaceBelow - 32.0f);
-        if (maxPad < 120.0f) maxPad = 120.0f;
+        float legendReserve = 36.0f;
+        float spaceBelow = (layout.safeY + layout.safeH) - (layout.mazeY + layout.mazeH + legendReserve);
+        float maxPad = fminf(layout.safeW * 0.64f, spaceBelow - 28.0f);
+        if (maxPad < 110.0f) maxPad = 110.0f;
         layout.dpadBtnSize = floorf(maxPad / 3.25f);
         layout.dpadGap = floorf(layout.dpadBtnSize * 0.14f);
         float total = layout.dpadBtnSize * 3.0f + layout.dpadGap * 2.0f;
         layout.dpadCenter.x = layout.safeX + layout.safeW * 0.5f;
-        layout.dpadCenter.y = layout.mazeY + layout.mazeH + spaceBelow * 0.52f;
-        if (layout.dpadCenter.y + total * 0.5f > layout.safeY + layout.safeH - 8.0f) {
-            layout.dpadCenter.y = layout.safeY + layout.safeH - 8.0f - total * 0.5f;
+        layout.dpadCenter.y = layout.mazeY + layout.mazeH + legendReserve + spaceBelow * 0.50f;
+        if (layout.dpadCenter.y + total * 0.5f > layout.safeY + layout.safeH - 22.0f) {
+            layout.dpadCenter.y = layout.safeY + layout.safeH - 22.0f - total * 0.5f;
         }
         layout.dpadBounds = (Rectangle){
             layout.dpadCenter.x - total * 0.5f,
@@ -2003,11 +2007,18 @@ static void DrawMaze(bool flashWhite) {
                 DrawCircleV(center, rDot, th->pellet);
             } else if (tile == 'o') {
                 Vector2 center = {x + ts * 0.5f, y + ts * 0.5f};
-                float pulse = 0.85f + 0.22f * sinf(timeNow * 7.5f);
-                float rPow = fmaxf(5.0f, ts * 0.23f) * pulse;
-                DrawCircleV(center, rPow * 1.85f, Fade(th->power, 0.22f));
-                DrawCircleV(center, rPow, th->power);
-                DrawCircleV((Vector2){center.x - rPow * 0.25f, center.y - rPow * 0.25f}, rPow * 0.32f, WHITE);
+                float pulse = 0.90f + 0.16f * sinf(timeNow * 6.5f);
+                float rPow = fmaxf(7.0f, ts * 0.34f) * pulse;
+                DrawCircleV(center, rPow * 1.45f, Fade(SKYBLUE, 0.24f));
+                if (texPower.id != 0) {
+                    Rectangle src = {0, 0, (float)texPower.width, (float)texPower.height};
+                    Rectangle dst = {center.x, center.y, rPow * 2.25f, rPow * 2.25f};
+                    DrawTexturePro(texPower, src, dst, (Vector2){rPow * 1.125f, rPow * 1.125f},
+                                   timeNow * 28.0f, WHITE);
+                } else {
+                    DrawCircleV(center, rPow * 0.85f, th->power);
+                    DrawCircleV((Vector2){center.x - rPow * 0.22f, center.y - rPow * 0.22f}, rPow * 0.28f, WHITE);
+                }
             }
         }
     }
@@ -2155,15 +2166,74 @@ static void DrawPacmanSprite(Vector2 center, float radius, float rotationDeg, fl
 }
 
 static void DrawProceduralHeart(float x, float y, float size, bool filled) {
+    if (texHeart.id != 0) {
+        float drawSz = size * 1.24f;
+        Rectangle src = {0, 0, (float)texHeart.width, (float)texHeart.height};
+        Rectangle dst = {x, y, drawSz, drawSz};
+        Color tint = filled ? WHITE : Fade((Color){120, 130, 165, 255}, 0.32f);
+        DrawTexturePro(texHeart, src, dst, (Vector2){drawSz * 0.5f, drawSz * 0.5f}, 0.0f, tint);
+        return;
+    }
+    /* Fallback procedural heart with correct CCW triangle winding! */
     Color c = filled ? (Color){255, 65, 85, 255} : (Color){65, 70, 95, 255};
     float r = size * 0.27f;
     DrawCircleV((Vector2){x - r, y - r * 0.35f}, r, c);
     DrawCircleV((Vector2){x + r, y - r * 0.35f}, r, c);
     DrawTriangle(
-        (Vector2){x - size * 0.52f, y - r * 0.25f},
-        (Vector2){x + size * 0.52f, y - r * 0.25f},
+        (Vector2){x - size * 0.52f, y - r * 0.15f},
         (Vector2){x, y + size * 0.50f},
+        (Vector2){x + size * 0.52f, y - r * 0.15f},
         c);
+}
+
+static void DrawItemLegend(void) {
+    float barY = layout.mazeY + layout.mazeH + 6.0f;
+    float barH = Clamp(layout.safeH * 0.052f, 24.0f, 34.0f);
+    if (barY + barH > layout.safeY + layout.safeH - 2.0f) return;
+
+    float barW = fminf(layout.safeW - 8.0f, layout.mazeW + 8.0f);
+    float barX = layout.safeX + (layout.safeW - barW) * 0.5f;
+
+    DrawRectangleRounded((Rectangle){barX, barY, barW, barH}, 0.28f, 6, Fade((Color){12, 16, 36, 255}, 0.88f));
+    DrawRectangleRoundedLinesEx((Rectangle){barX, barY, barW, barH}, 0.28f, 6, 1.0f,
+                                Fade(MAZE_THEMES[currentLevel].wallEdge, 0.35f));
+
+    struct {
+        Texture2D tex;
+        const char *label;
+        Color color;
+    } items[5] = {
+        {texPower,    "HUNT",   SKYBLUE},
+        {texApple,    "+1HP",   (Color){95, 255, 130, 255}},
+        {texPepper,   "SPEED",  ORANGE},
+        {texBerry,    "+300",   GOLD},
+        {texMushroom, "POISON", (Color){225, 120, 255, 255}}
+    };
+
+    float segW = barW / 5.0f;
+    float iconSz = Clamp(barH * 0.72f, 15.0f, 24.0f);
+    int fontSize = (int)Clamp(barH * 0.44f, 10, 14);
+    if (segW < 78.0f && fontSize > 10) fontSize = 10;
+
+    for (int i = 0; i < 5; ++i) {
+        float sx = barX + i * segW;
+        int tw = MeasureText(items[i].label, fontSize);
+        float groupW = iconSz + 4.0f + (float)tw;
+        float startX = sx + (segW - groupW) * 0.5f;
+        if (startX < sx + 2.0f) startX = sx + 2.0f;
+
+        if (items[i].tex.id != 0) {
+            Rectangle src = {0, 0, (float)items[i].tex.width, (float)items[i].tex.height};
+            Rectangle dst = {startX + iconSz * 0.5f, barY + barH * 0.5f, iconSz, iconSz};
+            DrawTexturePro(items[i].tex, src, dst, (Vector2){iconSz * 0.5f, iconSz * 0.5f}, 0.0f, WHITE);
+        }
+        DrawTextLeftFitted(items[i].label,
+                           (int)(startX + iconSz + 4.0f),
+                           (int)(barY + (barH - fontSize) * 0.5f),
+                           fontSize,
+                           (int)fmaxf(20.0f, segW - iconSz - 6.0f),
+                           items[i].color);
+    }
 }
 
 static void DrawTouchDPad(void) {
@@ -2249,13 +2319,13 @@ static void DrawHUD(void) {
 
     /* Bottom row: Hearts + Active Timer Bar + Pellets Left */
     float row2Y = y + h - Clamp(h * 0.30f, 20, 32);
-    float heartSz = Clamp(h * 0.22f, 14, 22);
+    float heartSz = Clamp(h * 0.24f, 16, 24);
     for (int i = 0; i < 3; ++i) {
-        DrawProceduralHeart(x + 22 + i * (heartSz + 6), row2Y + heartSz * 0.42f, heartSz, i < pacman.lives);
+        DrawProceduralHeart(x + 22 + i * (heartSz + 8), row2Y + heartSz * 0.42f, heartSz, i < pacman.lives);
     }
 
     /* Active power bar (Speed Boost or Ghost Hunt) */
-    float barX = x + 22 + 3 * (heartSz + 6) + 8;
+    float barX = x + 22 + 3 * (heartSz + 8) + 8;
     float barW = fmaxf(60.0f, w - (barX - x) - 108.0f);
     float barH = Clamp(h * 0.14f, 8, 13);
     float barY = row2Y + heartSz * 0.42f - barH * 0.5f;
@@ -2294,6 +2364,8 @@ static void DrawHUD(void) {
                    (int)(layout.btnPause.y + layout.btnPause.height * 0.24f),
                    (int)(layout.btnPause.height * 0.52f), (int)layout.btnPause.width,
                    GOLD);
+
+    DrawItemLegend();
 }
 
 static void DrawGameWorld(bool flashWalls, bool showDyingAnim) {
@@ -2707,9 +2779,34 @@ static void DrawGameOverOverlay(void) {
 /* Assets & Audio                                                             */
 /* -------------------------------------------------------------------------- */
 
+static Texture2D LoadEmbeddedTexture(const unsigned char *data, int dataSize) {
+    Image img = LoadImageFromMemory(".png", data, dataSize);
+    if (img.data == NULL) return (Texture2D){0};
+    Texture2D tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    if (tex.id != 0) SetTextureFilter(tex, TEXTURE_FILTER_BILINEAR);
+    return tex;
+}
+
+static bool ResolveAssetPath(const char *fileName, char *outPath, size_t outSize) {
+    if (FileExists(fileName)) {
+        snprintf(outPath, outSize, "%s", fileName);
+        return true;
+    }
+#if !defined(PLATFORM_ANDROID)
+    const char *appDir = GetApplicationDirectory();
+    if (appDir && appDir[0]) {
+        snprintf(outPath, outSize, "%s%s", appDir, fileName);
+        if (FileExists(outPath)) return true;
+    }
+#endif
+    return false;
+}
+
 static Texture2D LoadOptimizedTexture(const char *path, int maxDim) {
-    if (!FileExists(path)) return (Texture2D){0};
-    Image img = LoadImage(path);
+    char resolved[512];
+    if (!ResolveAssetPath(path, resolved, sizeof(resolved))) return (Texture2D){0};
+    Image img = LoadImage(resolved);
     if (img.data == NULL) return (Texture2D){0};
     if (img.width > maxDim || img.height > maxDim) {
         if (img.width >= img.height) {
@@ -2731,21 +2828,26 @@ static Texture2D LoadOptimizedTexture(const char *path, int maxDim) {
 }
 
 static void LoadAssets(void) {
-    /* Cap icon textures at 128px so even huge PNGs use tiny RAM on Android! */
-    texPepper = LoadOptimizedTexture("pepper.png", 128);
-    texApple = LoadOptimizedTexture("apple.png", 128);
-    texBerry = LoadOptimizedTexture("berry.png", 128);
-    texMushroom = LoadOptimizedTexture("Mushroom.png", 128);
+    /* Load ALL game item icons from embedded pure C memory buffers (100% standalone!) */
+    texHeart = LoadEmbeddedTexture(ICON_HEART_PNG, ICON_HEART_PNG_LEN);
+    texPower = LoadEmbeddedTexture(ICON_POWER_PNG, ICON_POWER_PNG_LEN);
+    texPepper = LoadEmbeddedTexture(ICON_PEPPER_PNG, ICON_PEPPER_PNG_LEN);
+    texApple = LoadEmbeddedTexture(ICON_APPLE_PNG, ICON_APPLE_PNG_LEN);
+    texBerry = LoadEmbeddedTexture(ICON_BERRY_PNG, ICON_BERRY_PNG_LEN);
+    texMushroom = LoadEmbeddedTexture(ICON_MUSHROOM_PNG, ICON_MUSHROOM_PNG_LEN);
+
+    /* Optional menu backdrop */
     texBackground = LoadOptimizedTexture("background_menu.png", 960);
 
     if (hasAudioDevice) {
-        if (FileExists("menu.mp3")) {
-            musicMenu = LoadMusicStream("menu.mp3");
+        char path[512];
+        if (ResolveAssetPath("menu.mp3", path, sizeof(path))) {
+            musicMenu = LoadMusicStream(path);
             SetMusicVolume(musicMenu, 0.32f);
             hasMenuMusic = true;
         }
-        if (FileExists("game.mp3")) {
-            musicGame = LoadMusicStream("game.mp3");
+        if (ResolveAssetPath("game.mp3", path, sizeof(path))) {
+            musicGame = LoadMusicStream(path);
             SetMusicVolume(musicGame, 0.28f);
             hasGameMusic = true;
         }
@@ -2777,6 +2879,8 @@ static void Cleanup(void) {
     UnloadSynthSFX();
     if (hasAudioDevice) CloseAudioDevice();
 
+    if (texHeart.id) UnloadTexture(texHeart);
+    if (texPower.id) UnloadTexture(texPower);
     if (texPepper.id) UnloadTexture(texPepper);
     if (texApple.id) UnloadTexture(texApple);
     if (texBerry.id) UnloadTexture(texBerry);
@@ -2825,7 +2929,8 @@ int main(void) {
         }
 #if !defined(PLATFORM_ANDROID)
         if (IsKeyPressed(KEY_F11)) {
-            ToggleFullscreen();
+            ToggleBorderlessWindowed();
+            ComputeLayout();
         }
 #endif
 

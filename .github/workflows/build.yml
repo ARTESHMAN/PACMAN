@@ -38,7 +38,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist-win | Out-Null
-          Copy-Item pacman.exe, pepper.png, apple.png, berry.png, Mushroom.png, background_menu.png, menu.mp3, game.mp3, records.txt dist-win/
+          Copy-Item pacman.exe, pepper.png, apple.png, berry.png, Mushroom.png, heart.png, power_orb.png, background_menu.png, menu.mp3, game.mp3, records.txt dist-win/
           Compress-Archive -Path dist-win/* -DestinationPath PacManDeluxe-Windows.zip -Force
 
       - name: Upload Windows artifact
@@ -358,17 +358,17 @@ jobs:
           name: pacman-android-apk
           path: release-files
 
-      - name: Create or update GitHub Release v2.0.0
+      - name: Create or update GitHub Release v2.1.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0
-          name: Pac-Man Deluxe v2.0.0 (Windows EXE + Android APK)
+          tag_name: v2.1.0
+          name: Pac-Man Deluxe v2.1.0 (Windows EXE + Android APK)
           body: |
-            ### Pac-Man Deluxe v2.0.0 — Pure C99 / Raylib 5.5
-            - **Fixed:** Ghost/player spawn overlaps on Maps 2 & 3, tunnel wrap teleporting, pause `[M]` mute conflict, broken `records.txt` date parsing, and Android internal storage persistence.
-            - **Upgraded:** Classic Blinky (Cruise Elroy), Pinky (4-tile ambush), Inky (pincer vector), Clyde (shy retreat), scatter/chase cycles, frightened fleeing + reverse on power berry, staggered ghost house release, cornering assist, hitstop, dying animation, level clear fanfare, and 4 connected neon mazes.
-            - **Audio:** Built-in procedural retro arcade SFX synthesizer (waka-waka, power pellet, ghost crunch, bonus, 1UP, death, level clear) + optional background music.
-            - **Android APK:** Responsive portrait layout with safe-area padding (zero clipping on any phone), swipe gestures + neon D-Pad, tappable on-screen arcade keyboard, and `arm64-v8a` + `armeabi-v7a` support.
+            ### Pac-Man Deluxe v2.1.0 — Visual & Fullscreen Polish
+            - **Fixed Hearts:** Corrected reversed `DrawTriangle` winding order AND embedded a crisp glossy red arcade Heart sprite (`heart.png`).
+            - **Embedded Crisp Arcade Icons:** All 6 item icons (Heart, Power Star Orb, Green 1UP Apple, Flaming Chili Pepper, Twin Cherries, Toxic Skull Mushroom) are now embedded directly inside `main.c` (`assets_embedded.h`) so `pacman.exe` and `PacManDeluxe.apk` ALWAYS render sharp icons even standalone!
+            - **Item Legend Bar:** Added a compact icon + label strip right below the maze (`HUNT`, `+1HP`, `SPEED`, `+300`, `POISON`) so every collectible is unmistakable at a glance.
+            - **Fixed Fullscreen Sizing:** Replaced `ToggleFullscreen()` with `ToggleBorderlessWindowed()` so `F11` matches native monitor resolution cleanly with zero aspect/clipping issues.
           files: |
             release-files/pacman.exe
             release-files/PacManDeluxe-Windows.zip
