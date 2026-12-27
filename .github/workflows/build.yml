@@ -1,4 +1,4 @@
-name: Build Windows EXE & Android APK
+name: Build Windows, Android, Ubuntu & Arch Linux
 
 on:
   push:
@@ -113,7 +113,7 @@ jobs:
               ANDROID_NDK="$NDK" \
               ANDROID_ARCH="$RL_ARCH" \
               ANDROID_API_VERSION="$API" \
-              CUSTOM_CFLAGS="-fPIC -O2 -ffunction-sections -fdata-sections"
+              CUSTOM_CFLAGS="-fPIC -O2 -ffunction-sections -fdata-sections -DMA_SUPPORT_OPENSL -DMA_NO_RUNTIME_LINKING"
 
             cp "$RAYLIB/src/libraylib.a" "$OBJ_DIR/libraylib.a"
 
@@ -250,8 +250,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.arteshman.pacmandeluxe"
-              android:versionCode="4"
-              android:versionName="2.4.0">
+              android:versionCode="5"
+              android:versionName="2.5.0">
               <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
               <uses-feature android:glEsVersion="0x00020000" android:required="true" />
               <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -339,8 +339,8 @@ jobs:
           "$BUILD_TOOLS/d8" --lib "$PLATFORM_JAR" --min-api 24 --output apk_build/dex \
             apk_build/obj/com/arteshman/pacmandeluxe/*.class
 
-          # Package APK with assets and native libs
-          "$BUILD_TOOLS/aapt" package -f \
+          # Package APK with assets (-0 mp3 stores MP3s uncompressed for fast Android streaming)
+          "$BUILD_TOOLS/aapt" package -f -0 mp3 \
             -M apk_build/AndroidManifest.xml \
             -S apk_build/res \
             -A apk_build/assets \
@@ -379,8 +379,178 @@ jobs:
           name: pacman-android-apk
           path: PacManDeluxe.apk
 
+  build-ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential binutils curl dpkg-dev \
+            libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libasound2-dev
+
+      - name: Download prebuilt Raylib 5.5 Linux amd64
+        run: |
+          curl -sSL https://github.com/raysan5/raylib/releases/download/5.5/raylib-5.5_linux_amd64.tar.gz | tar -xz
+          mv raylib-5.5_linux_amd64 /tmp/raylib-linux
+
+      - name: Compile standalone Ubuntu binary (embedded icons, backdrop & 6 music tracks)
+        run: |
+          set -euo pipefail
+          RL="/tmp/raylib-linux"
+          OBJS=""
+          for f in music_menu.mp3 music_level1.mp3 music_level2.mp3 music_hunt.mp3 music_records.mp3 music_gameover.mp3 background_menu.png; do
+            o="/tmp/embed_$(echo "$f" | tr -c 'a-zA-Z0-9' '_').o"
+            objcopy -I binary -O elf64-x86-64 -B i386:x86-64 \
+              --rename-section .data=.rodata,alloc,load,readonly,data,contents \
+              "$f" "$o"
+            OBJS="$OBJS $o"
+          done
+          gcc -std=c99 -O2 -Wall -Wextra -Werror -DEMBED_DESKTOP_ASSETS \
+            -I"$RL/include" main.c $OBJS \
+            -L"$RL/lib" -l:libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11 -lasound \
+            -o pacman-deluxe-ubuntu
+          strip --strip-unneeded pacman-deluxe-ubuntu
+          ls -lh pacman-deluxe-ubuntu
+
+      - name: Build Ubuntu .deb & .tar.gz packages
+        run: |
+          set -euo pipefail
+          # 1. Portable tar.gz
+          mkdir -p dist-ubuntu
+          cp pacman-deluxe-ubuntu dist-ubuntu/pacman-deluxe
+          cp records.txt dist-ubuntu/
+          chmod +x dist-ubuntu/pacman-deluxe
+          tar -czf PacManDeluxe-Ubuntu-x86_64.tar.gz -C dist-ubuntu .
+
+          # 2. Installable .deb package
+          mkdir -p deb/DEBIAN deb/usr/bin deb/usr/share/applications deb/usr/share/icons/hicolor/128x128/apps
+          cp pacman-deluxe-ubuntu deb/usr/bin/pacman-deluxe
+          chmod 755 deb/usr/bin/pacman-deluxe
+          cp power_orb.png deb/usr/share/icons/hicolor/128x128/apps/pacman-deluxe.png
+          cat > deb/DEBIAN/control <<'CTRL'
+          Package: pacman-deluxe
+          Version: 2.5.0
+          Section: games
+          Priority: optional
+          Architecture: amd64
+          Depends: libc6, libgl1, libx11-6, libasound2t64 | libasound2
+          Maintainer: Ali Moghaddam <alimoghaddam5966@gmail.com>
+          Description: Pac-Man Deluxe (Pure C99 / Raylib 5.5)
+           Classic arcade Pac-Man with authentic Ghost AI, 4 neon mazes,
+           embedded icons, procedural SFX, and 6 CC0 chiptune music tracks.
+          CTRL
+          cat > deb/usr/share/applications/pacman-deluxe.desktop <<'DESK'
+          [Desktop Entry]
+          Name=Pac-Man Deluxe
+          Comment=Pure C99 / Raylib Neon Arcade Pac-Man
+          Exec=/usr/bin/pacman-deluxe
+          Icon=pacman-deluxe
+          Terminal=false
+          Type=Application
+          Categories=Game;ArcadeGame;
+          DESK
+          dpkg-deb --build deb PacManDeluxe-Ubuntu-2.5.0-amd64.deb
+          ls -lh PacManDeluxe-Ubuntu-x86_64.tar.gz PacManDeluxe-Ubuntu-2.5.0-amd64.deb
+
+      - name: Upload Ubuntu artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pacman-ubuntu
+          path: |
+            PacManDeluxe-Ubuntu-x86_64.tar.gz
+            PacManDeluxe-Ubuntu-2.5.0-amd64.deb
+
+  build-arch:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install Arch Linux build tools & dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git curl alsa-lib libx11 libxrandr libxinerama libxcursor libxi mesa tar zstd
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download prebuilt Raylib 5.5 Linux amd64
+        run: |
+          curl -sSL https://github.com/raysan5/raylib/releases/download/5.5/raylib-5.5_linux_amd64.tar.gz | tar -xz
+          mv raylib-5.5_linux_amd64 /tmp/raylib-arch
+
+      - name: Compile native Arch Linux binary (static Raylib 5.5 + embedded assets)
+        run: |
+          set -euo pipefail
+          RL="/tmp/raylib-arch"
+          OBJS=""
+          for f in music_menu.mp3 music_level1.mp3 music_level2.mp3 music_hunt.mp3 music_records.mp3 music_gameover.mp3 background_menu.png; do
+            o="/tmp/embed_$(echo "$f" | tr -c 'a-zA-Z0-9' '_').o"
+            objcopy -I binary -O elf64-x86-64 -B i386:x86-64 \
+              --rename-section .data=.rodata,alloc,load,readonly,data,contents \
+              "$f" "$o"
+            OBJS="$OBJS $o"
+          done
+          gcc -std=c99 -O2 -Wall -Wextra -Werror -DEMBED_DESKTOP_ASSETS \
+            -I"$RL/include" main.c $OBJS \
+            -L"$RL/lib" -l:libraylib.a -lGL -lm -lpthread -ldl -lrt -lX11 -lasound \
+            -o pacman-deluxe-arch
+          strip --strip-unneeded pacman-deluxe-arch
+          ls -lh pacman-deluxe-arch
+
+      - name: Package Arch Linux .tar.gz & native .pkg.tar.zst
+        run: |
+          set -euo pipefail
+          mkdir -p dist-arch
+          cp pacman-deluxe-arch dist-arch/pacman-deluxe
+          cp records.txt dist-arch/
+          chmod +x dist-arch/pacman-deluxe
+          tar -czf PacManDeluxe-Arch-x86_64.tar.gz -C dist-arch .
+
+          # Build real Arch pacman package via makepkg as non-root user
+          useradd -m builder
+          mkdir -p /tmp/archpkg/src
+          cp pacman-deluxe-arch /tmp/archpkg/src/pacman-deluxe
+          cp power_orb.png /tmp/archpkg/src/pacman-deluxe.png
+          cat > /tmp/archpkg/PKGBUILD <<'PKGB'
+          pkgname=pacman-deluxe
+          pkgver=2.5.0
+          pkgrel=1
+          pkgdesc="Pure C99 / Raylib Neon Arcade Pac-Man with 6 CC0 music tracks & embedded icons"
+          arch=('x86_64')
+          license=('MIT')
+          depends=('glibc' 'alsa-lib' 'libx11' 'libglvnd')
+          package() {
+            install -Dm755 "$srcdir/pacman-deluxe" "$pkgdir/usr/bin/pacman-deluxe"
+            install -Dm644 "$srcdir/pacman-deluxe.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/pacman-deluxe.png"
+            install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/pacman-deluxe.desktop" <<'DESK'
+          [Desktop Entry]
+          Name=Pac-Man Deluxe
+          Comment=Pure C99 / Raylib Neon Arcade Pac-Man
+          Exec=/usr/bin/pacman-deluxe
+          Icon=pacman-deluxe
+          Terminal=false
+          Type=Application
+          Categories=Game;ArcadeGame;
+          DESK
+          }
+          PKGB
+          chown -R builder:builder /tmp/archpkg
+          su - builder -c "cd /tmp/archpkg && makepkg --noextract -f --nodeps"
+          cp /tmp/archpkg/pacman-deluxe-*.pkg.tar.zst PacManDeluxe-Arch-2.5.0-x86_64.pkg.tar.zst
+          ls -lh PacManDeluxe-Arch-x86_64.tar.gz PacManDeluxe-Arch-2.5.0-x86_64.pkg.tar.zst
+
+      - name: Upload Arch Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pacman-arch
+          path: |
+            PacManDeluxe-Arch-x86_64.tar.gz
+            PacManDeluxe-Arch-2.5.0-x86_64.pkg.tar.zst
+
   release:
-    needs: [ build-windows, build-android ]
+    needs: [ build-windows, build-android, build-ubuntu, build-arch ]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
@@ -396,18 +566,38 @@ jobs:
           name: pacman-android-apk
           path: release-files
 
-      - name: Create or update GitHub Release v2.4.0
+      - name: Download Ubuntu artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: pacman-ubuntu
+          path: release-files
+
+      - name: Download Arch Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: pacman-arch
+          path: release-files
+
+      - name: Create or update GitHub Release v2.5.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.4.0
-          name: Pac-Man Deluxe v2.4.0 (Edge-to-Edge Fullscreen + Swipe-Only + Crisp Mobile HUD)
+          tag_name: v2.5.0
+          name: Pac-Man Deluxe v2.5.0 (Windows + Android + Ubuntu + Arch Linux)
           body: |
-            ### Pac-Man Deluxe v2.4.0 — Mobile Fullscreen & UI Overhaul
-            - **Removed Bottom D-Pad:** Clean full-screen **swipe anywhere to move** (left/right/up/down, instant chained turns, subtle swipe-direction glow feedback + minimal compass emblem in portrait).
-            - **True Edge-to-Edge Fullscreen on Android:** Added `shortEdges` display cutout support (`styles.xml`) — no more black bar above the game! Supports both **Portrait & Landscape** (`fullSensor`) smoothly.
-            - **Redesigned Crisp HUD & Icons:** Replaced clunky ASCII `M`/`II` buttons with sleek **vector Speaker & Pause icons**, fixed the squished unreadable pellet counter (`71/129`), and upgraded portrait legend to a spacious **2-row crisp icon bar**.
-            - **All previous features included:** True single-file `pacman.exe` (6 embedded CC0 music tracks, backdrop, 6 icons), classic ghost AI, 4 neon mazes, procedural SFX, and `arm64-v8a` + `armeabi-v7a` Android APK.
+            ### Pac-Man Deluxe v2.5.0 — Fixed Android Music + Ubuntu & Arch Linux Builds!
+            - **Android Music FIXED:** Loaded all 6 CC0 MP3 tracks directly via Raylib's `LoadFileData()` + `LoadMusicStreamFromMemory()` (`AAssetManager`), stored MP3s uncompressed (`aapt -0 mp3`), and enabled static OpenSL ES linking (`-DMA_SUPPORT_OPENSL -DMA_NO_RUNTIME_LINKING`) so music plays on every Android 7–15 phone!
+            - **Ubuntu / Debian Builds:**
+              - `PacManDeluxe-Ubuntu-2.5.0-amd64.deb` (`sudo apt install ./PacManDeluxe-Ubuntu-2.5.0-amd64.deb`)
+              - `PacManDeluxe-Ubuntu-x86_64.tar.gz` (portable standalone binary with all 6 music tracks, backdrop & icons embedded)
+            - **Arch Linux Builds (built in `archlinux:latest`):**
+              - `PacManDeluxe-Arch-2.5.0-x86_64.pkg.tar.zst` (`sudo pacman -U PacManDeluxe-Arch-2.5.0-x86_64.pkg.tar.zst`)
+              - `PacManDeluxe-Arch-x86_64.tar.gz` (portable binary with all 6 music tracks, backdrop & icons embedded)
+            - **Windows & Android:** Updated `pacman.exe`, `PacManDeluxe-Windows.zip`, and `PacManDeluxe.apk`.
           files: |
             release-files/pacman.exe
             release-files/PacManDeluxe-Windows.zip
             release-files/PacManDeluxe.apk
+            release-files/PacManDeluxe-Ubuntu-x86_64.tar.gz
+            release-files/PacManDeluxe-Ubuntu-2.5.0-amd64.deb
+            release-files/PacManDeluxe-Arch-x86_64.tar.gz
+            release-files/PacManDeluxe-Arch-2.5.0-x86_64.pkg.tar.zst

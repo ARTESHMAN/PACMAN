@@ -441,6 +441,7 @@ typedef enum {
 
 /* Music & Procedural Retro SFX */
 static Music musicTracks[TRACK_COUNT];
+static unsigned char *trackData[TRACK_COUNT];
 static bool trackLoaded[TRACK_COUNT];
 static MusicTrackId activeTrack = TRACK_NONE;
 
@@ -2879,25 +2880,12 @@ static Texture2D LoadEmbeddedTexture(const unsigned char *data, int dataSize) {
 }
 
 #if !defined(EMBED_DESKTOP_ASSETS)
-static bool ResolveAssetPath(const char *fileName, char *outPath, size_t outSize) {
-    if (FileExists(fileName)) {
-        snprintf(outPath, outSize, "%s", fileName);
-        return true;
-    }
-#if !defined(PLATFORM_ANDROID)
-    const char *appDir = GetApplicationDirectory();
-    if (appDir && appDir[0]) {
-        snprintf(outPath, outSize, "%s%s", appDir, fileName);
-        if (FileExists(outPath)) return true;
-    }
-#endif
-    return false;
-}
-
 static Texture2D LoadOptimizedTexture(const char *path, int maxDim) {
-    char resolved[512];
-    if (!ResolveAssetPath(path, resolved, sizeof(resolved))) return (Texture2D){0};
-    Image img = LoadImage(resolved);
+    int fileSize = 0;
+    unsigned char *raw = LoadFileData(path, &fileSize);
+    if (!raw || fileSize <= 0) return (Texture2D){0};
+    Image img = LoadImageFromMemory(".png", raw, fileSize);
+    UnloadFileData(raw);
     if (img.data == NULL) return (Texture2D){0};
     if (img.width > maxDim || img.height > maxDim) {
         if (img.width >= img.height) {
@@ -2980,11 +2968,15 @@ static void LoadAssets(void) {
             "menu.mp3"
         };
         for (int i = 0; i < TRACK_COUNT; ++i) {
-            char path[512];
+            int dataLen = 0;
             trackLoaded[i] = false;
-            if (ResolveAssetPath(TRACK_FILES[i], path, sizeof(path)) ||
-                ResolveAssetPath(FALLBACK_FILES[i], path, sizeof(path))) {
-                musicTracks[i] = LoadMusicStream(path);
+            trackData[i] = LoadFileData(TRACK_FILES[i], &dataLen);
+            if (!trackData[i] || dataLen <= 0) {
+                trackData[i] = LoadFileData(FALLBACK_FILES[i], &dataLen);
+            }
+            if (trackData[i] && dataLen > 0) {
+                /* Keep trackData[i] alive while streaming from APK memory on Android! */
+                musicTracks[i] = LoadMusicStreamFromMemory(".mp3", trackData[i], dataLen);
                 musicTracks[i].looping = true;
                 trackLoaded[i] = (musicTracks[i].frameCount > 0);
             }
@@ -3070,6 +3062,10 @@ static void Cleanup(void) {
             StopMusicStream(musicTracks[i]);
             UnloadMusicStream(musicTracks[i]);
             trackLoaded[i] = false;
+        }
+        if (trackData[i]) {
+            UnloadFileData(trackData[i]);
+            trackData[i] = NULL;
         }
     }
     UnloadSynthSFX();
