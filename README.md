@@ -54,6 +54,10 @@ Every push to `main` automatically builds and publishes ready-to-run binaries vi
 
 ---
 
+## Credits
+
+- Music: *5 Chiptunes (Action)* by **Juhani Junkala (SubspaceAudio)** (CC0, OpenGameArt.org) and *Game Over (Diamond Dust)* (CC0, OpenGameArt.org).
+
 ## Build From Source
 
 ### Windows (MinGW-w64 + Raylib 5.5)

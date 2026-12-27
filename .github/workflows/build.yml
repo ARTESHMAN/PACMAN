@@ -38,7 +38,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist-win | Out-Null
-          Copy-Item pacman.exe, pepper.png, apple.png, berry.png, Mushroom.png, heart.png, power_orb.png, background_menu.png, menu.mp3, game.mp3, records.txt dist-win/
+          Copy-Item pacman.exe, music_menu.mp3, music_level1.mp3, music_level2.mp3, music_hunt.mp3, music_records.mp3, music_gameover.mp3, background_menu.png, records.txt dist-win/
           Compress-Archive -Path dist-win/* -DestinationPath PacManDeluxe-Windows.zip -Force
 
       - name: Upload Windows artifact
@@ -195,7 +195,7 @@ jobs:
                   im.save(os.path.join("apk_build", "assets", fname), optimize=True)
           PY
 
-          cp menu.mp3 game.mp3 records.txt apk_build/assets/
+          cp music_menu.mp3 music_level1.mp3 music_level2.mp3 music_hunt.mp3 music_records.mp3 music_gameover.mp3 records.txt apk_build/assets/
           ls -lh apk_build/assets/
 
       - name: Generate Manifest, NativeLoader.java & package signed APK
@@ -358,17 +358,23 @@ jobs:
           name: pacman-android-apk
           path: release-files
 
-      - name: Create or update GitHub Release v2.1.0
+      - name: Create or update GitHub Release v2.2.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.0
-          name: Pac-Man Deluxe v2.1.0 (Windows EXE + Android APK)
+          tag_name: v2.2.0
+          name: Pac-Man Deluxe v2.2.0 (Full Chiptune Soundtrack + Embedded Icons)
           body: |
-            ### Pac-Man Deluxe v2.1.0 — Visual & Fullscreen Polish
-            - **Fixed Hearts:** Corrected reversed `DrawTriangle` winding order AND embedded a crisp glossy red arcade Heart sprite (`heart.png`).
-            - **Embedded Crisp Arcade Icons:** All 6 item icons (Heart, Power Star Orb, Green 1UP Apple, Flaming Chili Pepper, Twin Cherries, Toxic Skull Mushroom) are now embedded directly inside `main.c` (`assets_embedded.h`) so `pacman.exe` and `PacManDeluxe.apk` ALWAYS render sharp icons even standalone!
-            - **Item Legend Bar:** Added a compact icon + label strip right below the maze (`HUNT`, `+1HP`, `SPEED`, `+300`, `POISON`) so every collectible is unmistakable at a glance.
-            - **Fixed Fullscreen Sizing:** Replaced `ToggleFullscreen()` with `ToggleBorderlessWindowed()` so `F11` matches native monitor resolution cleanly with zero aspect/clipping issues.
+            ### Pac-Man Deluxe v2.2.0 — Dynamic Per-Section Chiptune Soundtrack
+            - **6 CC0 Retro Arcade Tracks:**
+              - **Main Menu & Callsign Input:** `music_menu.mp3`
+              - **Stages 1 & 3:** `music_level1.mp3`
+              - **Stages 2 & 4:** `music_level2.mp3`
+              - **Ghost Hunt / Power-Up Mode:** `music_hunt.mp3` (switches dynamically when you grab a Power Star!)
+              - **Hall of Fame:** `music_records.mp3`
+              - **Game Over:** `music_gameover.mp3`
+            - **Smooth Ducking:** Volume lowers softly during Pause and Dying sequences so SFX cut through cleanly.
+            - **Lighter APK & ZIP:** Replaced the old 8.3 MB two-track audio with a crisp 6.5 MB six-track CC0 soundtrack!
+            - Credits: *5 Chiptunes (Action)* by Juhani Junkala (CC0, OpenGameArt.org) & *Game Over (Diamond Dust)* (CC0, OpenGameArt.org).
           files: |
             release-files/pacman.exe
             release-files/PacManDeluxe-Windows.zip

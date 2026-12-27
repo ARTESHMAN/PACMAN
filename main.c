@@ -408,11 +408,21 @@ static Texture2D texBerry = {0};
 static Texture2D texMushroom = {0};
 static Texture2D texBackground = {0};
 
+typedef enum {
+    TRACK_NONE = -1,
+    TRACK_MENU = 0,
+    TRACK_LEVEL1,
+    TRACK_LEVEL2,
+    TRACK_HUNT,
+    TRACK_RECORDS,
+    TRACK_GAMEOVER,
+    TRACK_COUNT
+} MusicTrackId;
+
 /* Music & Procedural Retro SFX */
-static Music musicMenu = {0};
-static Music musicGame = {0};
-static bool hasMenuMusic = false;
-static bool hasGameMusic = false;
+static Music musicTracks[TRACK_COUNT];
+static bool trackLoaded[TRACK_COUNT];
+static MusicTrackId activeTrack = TRACK_NONE;
 
 static Sound sfxChompA = {0};
 static Sound sfxChompB = {0};
@@ -2840,16 +2850,31 @@ static void LoadAssets(void) {
     texBackground = LoadOptimizedTexture("background_menu.png", 960);
 
     if (hasAudioDevice) {
-        char path[512];
-        if (ResolveAssetPath("menu.mp3", path, sizeof(path))) {
-            musicMenu = LoadMusicStream(path);
-            SetMusicVolume(musicMenu, 0.32f);
-            hasMenuMusic = true;
-        }
-        if (ResolveAssetPath("game.mp3", path, sizeof(path))) {
-            musicGame = LoadMusicStream(path);
-            SetMusicVolume(musicGame, 0.28f);
-            hasGameMusic = true;
+        static const char *TRACK_FILES[TRACK_COUNT] = {
+            "music_menu.mp3",
+            "music_level1.mp3",
+            "music_level2.mp3",
+            "music_hunt.mp3",
+            "music_records.mp3",
+            "music_gameover.mp3"
+        };
+        static const char *FALLBACK_FILES[TRACK_COUNT] = {
+            "menu.mp3",
+            "game.mp3",
+            "game.mp3",
+            "game.mp3",
+            "menu.mp3",
+            "menu.mp3"
+        };
+        for (int i = 0; i < TRACK_COUNT; ++i) {
+            char path[512];
+            trackLoaded[i] = false;
+            if (ResolveAssetPath(TRACK_FILES[i], path, sizeof(path)) ||
+                ResolveAssetPath(FALLBACK_FILES[i], path, sizeof(path))) {
+                musicTracks[i] = LoadMusicStream(path);
+                musicTracks[i].looping = true;
+                trackLoaded[i] = true;
+            }
         }
     }
 }
@@ -2858,24 +2883,77 @@ static void SetAudioForState(void) {
     if (!hasAudioDevice) return;
     SetMasterVolume(audioMuted ? 0.0f : 1.0f);
 
-    bool inGame = (currentState == STATE_PLAYING || currentState == STATE_READY ||
-                   currentState == STATE_DYING || currentState == STATE_LEVEL_CLEAR ||
-                   currentState == STATE_PAUSED);
+    MusicTrackId desired = TRACK_MENU;
+    float targetVol = 0.34f;
 
-    if (inGame) {
-        if (hasMenuMusic && IsMusicStreamPlaying(musicMenu)) StopMusicStream(musicMenu);
-        if (hasGameMusic && !IsMusicStreamPlaying(musicGame)) PlayMusicStream(musicGame);
-        if (hasGameMusic) UpdateMusicStream(musicGame);
-    } else {
-        if (hasGameMusic && IsMusicStreamPlaying(musicGame)) StopMusicStream(musicGame);
-        if (hasMenuMusic && !IsMusicStreamPlaying(musicMenu)) PlayMusicStream(musicMenu);
-        if (hasMenuMusic) UpdateMusicStream(musicMenu);
+    switch (currentState) {
+        case STATE_MENU:
+        case STATE_NAME_INPUT:
+            desired = TRACK_MENU;
+            targetVol = 0.36f;
+            break;
+
+        case STATE_RECORDS:
+            desired = TRACK_RECORDS;
+            targetVol = 0.34f;
+            break;
+
+        case STATE_GAME_OVER:
+            desired = TRACK_GAMEOVER;
+            targetVol = 0.36f;
+            break;
+
+        case STATE_PAUSED:
+            /* Keep current gameplay track gently ducked! */
+            desired = (activeTrack >= TRACK_LEVEL1 && activeTrack <= TRACK_HUNT) ? activeTrack : TRACK_LEVEL1;
+            targetVol = 0.12f;
+            break;
+
+        case STATE_READY:
+        case STATE_PLAYING:
+        case STATE_LEVEL_CLEAR:
+            if (frightenedTimer > 0.0f && currentState == STATE_PLAYING) {
+                desired = TRACK_HUNT;
+                targetVol = 0.38f;
+            } else {
+                desired = ((currentLevel % 2) == 0) ? TRACK_LEVEL1 : TRACK_LEVEL2;
+                targetVol = 0.32f;
+            }
+            break;
+
+        case STATE_DYING:
+            /* Briefly duck music so death jingle cuts through clearly */
+            desired = (activeTrack >= TRACK_LEVEL1 && activeTrack <= TRACK_HUNT) ? activeTrack : TRACK_LEVEL1;
+            targetVol = 0.06f;
+            break;
+    }
+
+    if (desired != activeTrack) {
+        if (activeTrack >= 0 && activeTrack < TRACK_COUNT && trackLoaded[activeTrack]) {
+            if (IsMusicStreamPlaying(musicTracks[activeTrack])) {
+                StopMusicStream(musicTracks[activeTrack]);
+            }
+        }
+        activeTrack = desired;
+        if (activeTrack >= 0 && activeTrack < TRACK_COUNT && trackLoaded[activeTrack]) {
+            PlayMusicStream(musicTracks[activeTrack]);
+        }
+    }
+
+    if (activeTrack >= 0 && activeTrack < TRACK_COUNT && trackLoaded[activeTrack]) {
+        SetMusicVolume(musicTracks[activeTrack], targetVol);
+        UpdateMusicStream(musicTracks[activeTrack]);
     }
 }
 
 static void Cleanup(void) {
-    if (hasMenuMusic) { StopMusicStream(musicMenu); UnloadMusicStream(musicMenu); }
-    if (hasGameMusic) { StopMusicStream(musicGame); UnloadMusicStream(musicGame); }
+    for (int i = 0; i < TRACK_COUNT; ++i) {
+        if (trackLoaded[i]) {
+            StopMusicStream(musicTracks[i]);
+            UnloadMusicStream(musicTracks[i]);
+            trackLoaded[i] = false;
+        }
+    }
     UnloadSynthSFX();
     if (hasAudioDevice) CloseAudioDevice();
 
